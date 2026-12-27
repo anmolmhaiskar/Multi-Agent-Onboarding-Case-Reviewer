@@ -1,43 +1,22 @@
 import type { ReviewOutcome } from "@onboarding/contracts";
-import { eq, sql } from "drizzle-orm";
-import pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { connect, setUpDatabase, type Connection } from "../src/db/client.ts";
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
 import { actions, approvalDecisions, reviews } from "../src/db/schema.ts";
 import { MockModel } from "../src/llm/mock-model.ts";
 import { ReviewService } from "../src/services/review-service.ts";
-import { APPROVAL, EXCEPTION } from "./helpers.ts";
+import { APPROVAL, clearScreener, EXCEPTION } from "./helpers.ts";
+import { useTestDatabase } from "./test-database.ts";
 
-const SERVER = process.env["TEST_DATABASE_SERVER"] ?? "postgres://onboarding:onboarding@127.0.0.1:5433";
-// A new database for each run, so tests never touch your own reviews.
-const NAME = `onboarding_test_${process.pid}`;
-let connection: Connection;
-
-async function admin(statement: string) {
-  const client = new pg.Client(`${SERVER}/postgres`);
-  await client.connect();
-  try { await client.query(statement); } finally { await client.end(); }
-}
-
-beforeAll(async () => {
-  await admin(`create database ${NAME}`);
-  connection = connect(`${SERVER}/${NAME}`);
-  await setUpDatabase(connection);
-});
-afterAll(async () => {
-  await connection.close();
-  await admin(`drop database ${NAME}`);
-});
-beforeEach(() => connection.db.execute(sql`truncate reviews cascade`));
+const database = useTestDatabase("service");
 
 const HOUR = 3_600_000;
 const service = (options: { model?: MockModel; ttl?: number } = {}) => {
   const model = options.model ?? new MockModel();
-  return { model, service: new ReviewService({ db: connection.db, checkpointer: connection.checkpointer, model, approvalTtlMs: options.ttl ?? HOUR }) };
+  return { model, service: new ReviewService({ db: database().db, checkpointer: database().checkpointer, model, screener: clearScreener, approvalTtlMs: options.ttl ?? HOUR }) };
 };
 const start = async (s: ReviewService, caseId: string, mode: typeof APPROVAL | typeof EXCEPTION = EXCEPTION) => s.run((await s.create(caseId, mode)).review.id);
 const approve = { decision: "approve", comment: "Checked by hand", reviewer: "Asha" };
-const actionCount = async () => (await connection.db.select().from(actions)).length;
+const actionCount = async () => (await database().db.select().from(actions)).length;
 
 describe("saved reviews", () => {
   it("keep every step, the timeline and the checkpointed state", async () => {
@@ -83,7 +62,7 @@ describe("approval", () => {
     const { id } = await start(s, "risk");
     const results = await Promise.allSettled([s.decide(id, approve), s.decide(id, { ...approve, decision: "reject" }), s.decide(id, approve)]);
     expect(results.some((r) => r.status === "rejected")).toBe(true);
-    const [saved] = await connection.db.select().from(approvalDecisions);
+    const [saved] = await database().db.select().from(approvalDecisions);
     const other = saved?.decision === "approve" ? "reject" : "approve";
     await expect(s.decide(id, { ...approve, decision: saved?.decision })).resolves.toMatchObject({ status: "completed" });
     await expect(s.decide(id, { ...approve, decision: other })).rejects.toThrow(/already decided/);
@@ -123,8 +102,8 @@ describe("starting and recovering", () => {
     const { service: s } = service();
     const { id } = await start(s, "risk");
     // The state left behind when the process stops just after saving a decision.
-    await connection.db.insert(approvalDecisions).values({ reviewId: id, decision: "reject", comment: "No", reviewer: "Asha" });
-    await connection.db.update(reviews).set({ status: "running" }).where(eq(reviews.id, id));
+    await database().db.insert(approvalDecisions).values({ reviewId: id, decision: "reject", comment: "No", reviewer: "Asha" });
+    await database().db.update(reviews).set({ status: "running" }).where(eq(reviews.id, id));
     const restarted = service();
     expect(await restarted.service.recover()).toEqual({ finished: 1, failed: 0 });
     expect((await s.history(id)).review.outcome).toMatchObject({ exitReason: "human_rejected" } satisfies Partial<ReviewOutcome>);
@@ -135,7 +114,7 @@ describe("starting and recovering", () => {
   it("marks a review stopped during agent work as failed, so the case can be reviewed again", async () => {
     const { service: s } = service();
     const { review } = await s.create("clean", EXCEPTION);
-    await connection.db.update(reviews).set({ status: "running" }).where(eq(reviews.id, review.id));
+    await database().db.update(reviews).set({ status: "running" }).where(eq(reviews.id, review.id));
     expect(await s.recover()).toEqual({ finished: 0, failed: 1 });
     expect((await s.history(review.id)).review.outcome).toMatchObject({ exitReason: "system_error" });
     expect((await s.create("clean", EXCEPTION)).created).toBe(true);

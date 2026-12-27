@@ -8,10 +8,11 @@ import { identityAgent } from "../agents/identity/agent.ts";
 import { runIdentityChecks } from "../agents/identity/checks.ts";
 import { recommendationAgent, type RecommendationInput } from "../agents/recommendation/agent.ts";
 import { riskAgent } from "../agents/risk/agent.ts";
-import { atLeastCodedRisk, runRiskChecks } from "../agents/risk/checks.ts";
+import { atLeastCodedRisk, runRiskChecks, watchlistCheck } from "../agents/risk/checks.ts";
 import { runAgent, traceEvent, type RunContext } from "../agents/run-agent.ts";
 import { buildReport, failedReport, type SpecialistInput } from "../agents/specialist.ts";
 import { caseOverview, supervisorDelegates, supervisorReviews } from "../agents/supervisor/agent.ts";
+import type { NameScreener } from "../screening/name-screener.ts";
 import { authorise, evaluatePolicy } from "./policy/decision.ts";
 import { EXECUTION_LIMITS } from "./policy/execution.ts";
 import { gateReports } from "./policy/handoff.ts";
@@ -19,6 +20,7 @@ import type { ReviewStateUpdate, ReviewStateValue } from "./state.ts";
 
 export interface ReviewDeps extends RunContext {
   outcomes: OutcomeRecorder;
+  screener: NameScreener;
 }
 
 export function createNodes(deps: ReviewDeps) {
@@ -34,10 +36,12 @@ export function createNodes(deps: ReviewDeps) {
 
   async function initialize({ caseData }: ReviewStateValue): Promise<ReviewStateUpdate> {
     const started = performance.now();
+    const { fullName } = caseData.customer;
     const checks = [
       ...runDocumentChecks(documentSlice(caseData)),
       ...runIdentityChecks(identitySlice(caseData)),
       ...runRiskChecks(riskSlice(caseData)),
+      watchlistCheck(fullName, await deps.screener.screen(fullName, deps.signal)),
     ];
     const open = checks.filter((c) => c.status !== "pass").length;
     await trace("checks_completed", "workflow", `Ran ${checks.length} coded checks. ${open === 0 ? "All passed." : `${open} need attention.`}`);

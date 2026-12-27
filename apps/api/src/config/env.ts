@@ -23,8 +23,21 @@ export function loadEnvFile(): void {
 export function modelFromEnv(source: NodeJS.ProcessEnv): ModelClient {
   const env = EnvSchema.safeParse({ ...source, MODEL_MODE: source["MODEL_MODE"] || "mock" });
   if (!env.success) throw new Error(`Check your .env file: ${env.error.issues.map((i) => i.path.join(".") || i.message).join(", ")}`);
-  if (env.data.MODEL_MODE === "mock") return new MockModel({ delayMs: 250 });
+  if (env.data.MODEL_MODE === "mock") return new MockModel({ delayMs: mockDelayFromEnv(source) });
   return new OpenAIModel({ apiKey: env.data.OPENAI_API_KEY, fastModel: env.data.OPENAI_FAST_MODEL, strongModel: env.data.OPENAI_STRONG_MODEL });
+}
+
+/** How long the mock waits before answering, so the live screen can be followed by eye. */
+export function mockDelayFromEnv(source: NodeJS.ProcessEnv): number {
+  const delay = z.coerce.number().int().min(0).max(10_000).safeParse(source["MOCK_DELAY_MS"] || 250);
+  if (!delay.success) throw new Error("Check your .env file: MOCK_DELAY_MS");
+  return delay.data;
+}
+
+export function portFromEnv(source: NodeJS.ProcessEnv): number {
+  const port = z.coerce.number().int().min(1).max(65_535).safeParse(source["PORT"] || 3001);
+  if (!port.success) throw new Error("Check your .env file: PORT");
+  return port.data;
 }
 
 export function databaseUrlFromEnv(source: NodeJS.ProcessEnv): string {

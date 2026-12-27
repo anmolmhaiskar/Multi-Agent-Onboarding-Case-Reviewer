@@ -332,5 +332,74 @@
       "politicallyExposed": false,
       "suspiciousActivity": false
     }
+  },
+  {
+    "id": "watchlist",
+    "title": "Name close to a watchlist entry",
+    "synthetic": true,
+    "submittedOn": "2026-12-01",
+    "customer": {
+      "fullName": "Kazimir Voltrane",
+      "dateOfBirth": "1981-06-03",
+      "nationality": "Samplean"
+    },
+    "identity": {
+      "fullName": "Kazimir Voltrane",
+      "dateOfBirth": "1981-06-03",
+      "documentNumber": "SYN-WATCHLIST"
+    },
+    "address": {
+      "registered": "26 Lantern Hill, Southwick, SW2 7GD"
+    },
+    "employment": {
+      "type": "salaried",
+      "occupation": "Instrument technician",
+      "companyName": "Greyfen Instruments Ltd"
+    },
+    "financial": {
+      "annualIncome": 47000,
+      "expectedAnnualDeposits": 45000,
+      "sourceOfFunds": "Monthly salary from employer"
+    },
+    "documents": [
+      {
+        "id": "DOC-1",
+        "type": "identity_proof",
+        "issuedOn": "2022-03-10",
+        "expiresOn": "2032-03-09",
+        "holderName": "Kazimir Voltrane",
+        "dateOfBirth": "1981-06-03",
+        "address": null,
+        "employerName": null,
+        "notes": null
+      },
+      {
+        "id": "DOC-2",
+        "type": "address_proof",
+        "issuedOn": "2026-10-20",
+        "expiresOn": null,
+        "holderName": "Kazimir Voltrane",
+        "dateOfBirth": null,
+        "address": "26 Lantern Hill, Southwick, SW2 7GD",
+        "employerName": null,
+        "notes": null
+      },
+      {
+        "id": "DOC-3",
+        "type": "employment_proof",
+        "issuedOn": "2026-11-05",
+        "expiresOn": null,
+        "holderName": "Kazimir Voltrane",
+        "dateOfBirth": null,
+        "address": null,
+        "employerName": "Greyfen Instruments Ltd",
+        "notes": null
+      }
+    ],
+    "riskIndicators": {
+      "sanctions": "none",
+      "politicallyExposed": false,
+      "suspiciousActivity": false
+    }
   }
 ]

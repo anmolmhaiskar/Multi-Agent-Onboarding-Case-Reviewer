@@ -4,7 +4,7 @@ import { MemorySaver } from "@langchain/langgraph";
 import { ModelCallError, type ModelClient } from "../src/llm/model-client.ts";
 import { MAX_MODEL_CALLS_PER_REVIEW } from "../src/orchestration/policy/execution.ts";
 import { ReviewRunner } from "../src/orchestration/review-runner.ts";
-import { APPROVAL, EXCEPTION, sample, setup } from "./helpers.ts";
+import { APPROVAL, EXCEPTION, sample, setup, clearScreener } from "./helpers.ts";
 
 const approveAnyway = (_r: unknown, answer: unknown): Recommendation => ({ ...(answer as Recommendation), decision: "approve", supportingFindingIds: [] });
 
@@ -189,7 +189,7 @@ describe("step records", () => {
   it("stop the review when history cannot be written", async () => {
     const { model, outcomes, log } = setup();
     log.step = async () => { throw new Error("database down"); };
-    const runner = new ReviewRunner({ model, log, outcomes, checkpointer: new MemorySaver() });
+    const runner = new ReviewRunner({ model, log, outcomes, checkpointer: new MemorySaver(), screener: clearScreener });
     expect((await runner.start("r", sample("clean"), EXCEPTION)).outcome).toMatchObject({ status: "failed", exitReason: "system_error" });
     expect(outcomes.recorded.size).toBe(0);
   });
@@ -213,7 +213,7 @@ describe("limits", () => {
   it("ends a review that runs out of time, even if a model ignores cancellation", async () => {
     const hang: ModelClient = { mode: "mock", generate: () => new Promise(() => {}) };
     const { log, outcomes } = setup();
-    const runner = new ReviewRunner({ model: hang, log, outcomes, checkpointer: new MemorySaver(), reviewMs: 40 });
+    const runner = new ReviewRunner({ model: hang, log, outcomes, checkpointer: new MemorySaver(), screener: clearScreener, reviewMs: 40 });
     expect((await runner.start("r", sample("clean"), EXCEPTION)).outcome).toMatchObject({ status: "failed", exitReason: "time_limit" });
   });
 });
@@ -245,7 +245,7 @@ describe("autonomy and approval", () => {
   it("reports a system fault, not success, when the outcome cannot be recorded", async () => {
     const { model, log } = setup();
     const outcomes = { record: async () => { throw new Error("disk full"); } };
-    const runner = new ReviewRunner({ model, log, outcomes, checkpointer: new MemorySaver() });
+    const runner = new ReviewRunner({ model, log, outcomes, checkpointer: new MemorySaver(), screener: clearScreener });
     const { outcome } = await runner.start("r", sample("clean"), EXCEPTION);
     expect(outcome).toMatchObject({ status: "failed", exitReason: "system_error", finalDecision: null });
     expect(log.events.at(-1)?.type).toBe("review_failed");

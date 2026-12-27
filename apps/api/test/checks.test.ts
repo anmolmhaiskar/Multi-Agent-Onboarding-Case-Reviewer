@@ -37,6 +37,7 @@ describe("coded checks", () => {
       documents: ["REQUIRED_employment_proof=fail", "ADDRESS:DOC-2=fail"],
       risk: ["POLITICALLY_EXPOSED=fail", "ACTIVITY_VS_INCOME=fail"],
       "name-variation": ["NAME:DOC-2=borderline", "ADDRESS:DOC-2=borderline"],
+      watchlist: [],
       injection: ["EXPIRY:DOC-1=fail"],
     });
   });

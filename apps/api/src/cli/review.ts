@@ -5,8 +5,9 @@ import { AgentNameSchema, type TraceEvent } from "@onboarding/contracts";
 import { z } from "zod";
 import { approvalTtlFromEnv, databaseUrlFromEnv, loadEnvFile, modelFromEnv } from "../config/env.ts";
 import { connect } from "../db/client.ts";
-import { MockModel } from "../llm/mock-model.ts";
+import { failingMock } from "../llm/mock-model.ts";
 import { DecisionError } from "../orchestration/review-runner.ts";
+import { WatchlistScreener } from "../screening/name-screener.ts";
 import { ReviewService } from "../services/review-service.ts";
 import { renderDetails, renderShort } from "./render.ts";
 
@@ -32,8 +33,8 @@ function chooseModel() {
   if (!args.fail) return modelFromEnv(process.env);
   const agent = AgentNameSchema.safeParse(args.fail);
   if (!agent.success) throw new UsageError(`Unknown agent. Choose one of: ${AgentNameSchema.options.join(", ")}`);
-  if (args.how === "outage") return new MockModel({ delayMs: 250, failing: { [agent.data]: "unavailable" } });
-  if (args.how === "bad-answer") return new MockModel({ delayMs: 250, scripts: { [agent.data]: () => ({ summary: "An answer that does not follow the contract." }) } });
+  if (args.how === "outage") return failingMock(agent.data, "outage", 250);
+  if (args.how === "bad-answer") return failingMock(agent.data, "bad_answer", 250);
   throw new UsageError("Unknown failure. Choose outage or bad-answer.");
 }
 class UsageError extends Error {}
@@ -45,10 +46,11 @@ async function main() {
   loadEnvFile();
   const model = chooseModel();
   const connection = connect(databaseUrlFromEnv(process.env));
+  const screener = new WatchlistScreener();
   try {
     const service = new ReviewService({
-      ...connection, model, approvalTtlMs: approvalTtlFromEnv(process.env),
-      onEvent: (e) => { if (args.details || SHORT_EVENTS.includes(e.type)) console.log(`  ${e.message}`); },
+      ...connection, model, screener, approvalTtlMs: approvalTtlFromEnv(process.env),
+      onMessage: (_id, m) => { if (m.kind === "event" && (args.details || SHORT_EVENTS.includes(m.event.type))) console.log(`  ${m.event.message}`); },
     });
     await service.expireOverdue();
 
@@ -84,6 +86,7 @@ async function main() {
     console.log(`\nReview id: ${reviewId}${args.details ? "" : `\nFull record: pnpm review --show ${reviewId} --details`}`);
     if (history.review.status === "awaiting_approval") console.log(`Decide later: pnpm review --decide ${reviewId}`);
   } finally {
+    await screener.close();
     await connection.close();
   }
 }

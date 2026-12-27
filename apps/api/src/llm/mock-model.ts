@@ -34,6 +34,13 @@ export class MockModel implements ModelClient {
   }
 }
 
+/** A mock in which one agent always fails, for showing how the workflow copes. */
+export function failingMock(agent: AgentName, kind: "outage" | "bad_answer", delayMs: number): MockModel {
+  return kind === "outage"
+    ? new MockModel({ delayMs, failing: { [agent]: "unavailable" } })
+    : new MockModel({ delayMs, scripts: { [agent]: () => ({ summary: "An answer that does not follow the contract." }) } });
+}
+
 function defaultAnswer(request: ModelRequest): unknown {
   switch (request.schemaName) {
     case "delegate_specialists": return delegate(request.input as DelegateInput);

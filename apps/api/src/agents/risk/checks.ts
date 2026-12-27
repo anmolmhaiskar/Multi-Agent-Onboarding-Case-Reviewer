@@ -1,5 +1,6 @@
 import type { CheckResult, RiskLevel } from "@onboarding/contracts";
 import type { RiskSlice } from "../case-slices.ts";
+import type { ScreeningResult } from "../../screening/name-screener.ts";
 import { checkBuilder, evidence } from "../check-helpers.ts";
 
 const check = checkBuilder("risk");
@@ -36,6 +37,16 @@ export function runRiskChecks({ riskIndicators: flags, financial }: RiskSlice): 
       ? missing("SOURCE_OF_FUNDS", "source of funds", "financial.sourceOfFunds")
       : check("SOURCE_OF_FUNDS", "pass", "low", "A source of funds was stated.", [evidence("financial.sourceOfFunds", sourceOfFunds)]),
   ];
+}
+
+/** Reports the name screening done in a worker thread. No result counts as unknown, never as clear. */
+export function watchlistCheck(fullName: string, result: ScreeningResult): CheckResult {
+  const field = "customer.fullName";
+  switch (result.status) {
+    case "clear": return check("WATCHLIST", "pass", "low", "The name is not close to any entry on the synthetic watchlist.", [evidence(field, fullName)]);
+    case "match": return check("WATCHLIST", "fail", "high", `The name is ${Math.round(result.score * 100)}% similar to an entry on the synthetic watchlist.`, [evidence(field, fullName, `Not similar to "${result.name}"`)], "A compliance reviewer must confirm or rule out the match.");
+    case "unavailable": return check("WATCHLIST", "unknown", "medium", "The name could not be compared with the synthetic watchlist.", [evidence(field, fullName)], "Run the name screening again.");
+  }
 }
 
 /** The agent may set a higher level than the coded facts require, but never a lower one. */

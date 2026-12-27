@@ -4,6 +4,7 @@ import type { OutcomeRecorder } from "../actions/record-outcome.ts";
 import { traceEvent } from "../agents/run-agent.ts";
 import type { ReviewLog } from "../events/review-log.ts";
 import type { ModelClient } from "../llm/model-client.ts";
+import type { NameScreener } from "../screening/name-screener.ts";
 import { buildReviewGraph } from "./graph.ts";
 import { humanDecisionProblem } from "./policy/decision.ts";
 import { EXECUTION_LIMITS } from "./policy/execution.ts";
@@ -20,6 +21,7 @@ export interface RunnerDeps {
   log: ReviewLog;
   outcomes: OutcomeRecorder;
   checkpointer: BaseCheckpointSaver;
+  screener: NameScreener;
   reviewMs?: number;
 }
 
@@ -36,13 +38,13 @@ export class ReviewRunner {
     this.#deps = deps;
   }
 
-  async start(reviewId: string, caseInput: unknown, mode: AutonomyMode): Promise<ReviewResult> {
+  async start(reviewId: string, caseInput: unknown, mode: AutonomyMode, model?: ModelClient): Promise<ReviewResult> {
     const caseData = OnboardingCaseSchema.parse(caseInput);
     if (Object.keys((await this.#snapshot(reviewId)).values).length > 0) throw new Error(`Review ${reviewId} already exists.`);
     return this.#run(reviewId, async () => {
       await traceEvent({ reviewId, log: this.#deps.log }, "review_started", "workflow", `Review started for "${caseData.title}".`);
       return { reviewId, caseData, mode };
-    });
+    }, model);
   }
 
   /** Checks that a decision could be accepted now, without changing anything. */
@@ -70,9 +72,9 @@ export class ReviewRunner {
     return this.#run(reviewId, async () => (next.includes("human_approval") ? new Command({ resume: decision }) : null));
   }
 
-  async #run(reviewId: string, prepare: () => Promise<Parameters<ReturnType<typeof buildReviewGraph>["invoke"]>[0]>): Promise<ReviewResult> {
+  async #run(reviewId: string, prepare: () => Promise<Parameters<ReturnType<typeof buildReviewGraph>["invoke"]>[0]>, model?: ModelClient): Promise<ReviewResult> {
     try {
-      await this.#graph(reviewId).invoke(await prepare(), this.#config(reviewId));
+      await this.#graph(reviewId, model).invoke(await prepare(), this.#config(reviewId));
       const { values, next } = await this.#snapshot(reviewId);
       const state = values as Partial<ReviewStateValue>;
       if (state.outcome) return { status: state.outcome.status, outcome: state.outcome, state };
@@ -94,10 +96,10 @@ export class ReviewRunner {
 
   #snapshot = (reviewId: string) => this.#graph(reviewId).getState(this.#config(reviewId));
 
-  #graph(reviewId: string) {
-    const { model, log, outcomes, checkpointer, reviewMs } = this.#deps;
+  #graph(reviewId: string, model: ModelClient = this.#deps.model) {
+    const { log, outcomes, checkpointer, screener, reviewMs } = this.#deps;
     // A new time limit starts on each run, so waiting for a person does not use it up.
-    return buildReviewGraph({ reviewId, model, log, outcomes, signal: AbortSignal.timeout(reviewMs ?? EXECUTION_LIMITS.reviewMs) }, checkpointer);
+    return buildReviewGraph({ reviewId, model, log, outcomes, screener, signal: AbortSignal.timeout(reviewMs ?? EXECUTION_LIMITS.reviewMs) }, checkpointer);
   }
 
   #config = (reviewId: string) => ({ configurable: { thread_id: reviewId }, recursionLimit: EXECUTION_LIMITS.recursionLimit });

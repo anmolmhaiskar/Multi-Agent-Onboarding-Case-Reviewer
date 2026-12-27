@@ -1,29 +1,32 @@
 import {
   HumanDecisionSchema, OnboardingCaseSchema,
-  type AutonomyMode, type HumanDecision, type ReviewStatus, type StepRecord, type TraceEvent,
+  type AutonomyMode, type CaseListItem, type HumanDecision, type OnboardingCase, type ReviewDetail, type ReviewMessage, type ReviewStatus, type StepRecord,
 } from "@onboarding/contracts";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
-import { and, asc, desc, eq, gt, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import type { OutcomeRecorder } from "../actions/record-outcome.ts";
 import { traceEvent } from "../agents/run-agent.ts";
 import type { Database } from "../db/client.ts";
 import { actions, approvalDecisions, cases, reviewEvents, reviews, reviewSteps } from "../db/schema.ts";
 import type { ReviewLog } from "../events/review-log.ts";
 import type { ModelClient } from "../llm/model-client.ts";
+import type { NameScreener } from "../screening/name-screener.ts";
 import type { AuthorisedOutcome } from "../orchestration/policy/decision.ts";
 import { ACTIVE_STATUSES, assertTransition } from "../orchestration/policy/lifecycle.ts";
 import { DecisionError, ReviewRunner, systemFault, type ReviewResult } from "../orchestration/review-runner.ts";
 
 export type ReviewRow = typeof reviews.$inferSelect;
 export class NotFoundError extends Error {}
+export class ConflictError extends Error {}
 
 export interface ServiceDeps {
   db: Database;
   checkpointer: BaseCheckpointSaver;
   model: ModelClient;
+  screener: NameScreener;
   approvalTtlMs: number;
-  /** Called after each timeline event is saved. */
-  onEvent?: (event: TraceEvent) => void;
+  /** Called after a change is saved, never before, so listeners only see facts. */
+  onMessage?: (reviewId: string, message: ReviewMessage) => void;
 }
 
 /** Owns the life of a review: starting, saving, deciding, expiring and recovering. */
@@ -32,17 +35,20 @@ export class ReviewService {
   readonly #approvalTtlMs: number;
   readonly #runner: ReviewRunner;
   readonly #log: ReviewLog;
+  readonly #notify: (reviewId: string, message: ReviewMessage) => void;
 
-  constructor({ db, checkpointer, model, approvalTtlMs, onEvent }: ServiceDeps) {
+  constructor({ db, checkpointer, model, screener, approvalTtlMs, onMessage = () => {} }: ServiceDeps) {
     this.#db = db;
+    this.#notify = onMessage;
     this.#approvalTtlMs = approvalTtlMs;
     this.#log = {
       async event({ at, ...event }) {
-        await db.insert(reviewEvents).values({ ...event, at: new Date(at) });
-        onEvent?.({ at, ...event });
+        const [row] = await db.insert(reviewEvents).values({ ...event, at: new Date(at) }).returning({ id: reviewEvents.id });
+        if (row) onMessage(event.reviewId, { kind: "event", event: { id: row.id, at, ...event } });
       },
       async step(reviewId, { startedAt, ...step }) {
         await db.insert(reviewSteps).values({ reviewId, ...step, startedAt: new Date(startedAt) });
+        onMessage(reviewId, { kind: "step", step: { startedAt, ...step } });
       },
     };
     const outcomes: OutcomeRecorder = {
@@ -50,7 +56,7 @@ export class ReviewService {
         await db.insert(actions).values({ reviewId, outcome }).onConflictDoNothing();
       },
     };
-    this.#runner = new ReviewRunner({ model, checkpointer, log: this.#log, outcomes });
+    this.#runner = new ReviewRunner({ model, checkpointer, log: this.#log, outcomes, screener });
   }
 
   /** Creates a review, or returns the one already active for this case. */
@@ -68,10 +74,11 @@ export class ReviewService {
     throw new Error("The review could not be created. Try again.");
   }
 
-  async run(reviewId: string): Promise<ReviewRow> {
+  /** `model` replaces the usual one for this run only. It is used to simulate failures. */
+  async run(reviewId: string, model?: ModelClient): Promise<ReviewRow> {
     const review = await this.#move(reviewId, "queued", "running");
     if (!review) throw new Error("This review has already started.");
-    return this.#save(reviewId, await this.#runner.start(reviewId, review.caseSnapshot, review.mode));
+    return this.#save(reviewId, await this.#runner.start(reviewId, review.caseSnapshot, review.mode, model));
   }
 
   /** The decision is saved before the workflow continues, so a crash cannot lose it. */
@@ -92,6 +99,7 @@ export class ReviewService {
       await this.expireOverdue();
       return this.#repeatedDecision(await this.#get(reviewId), decision);
     }
+    this.#notify(reviewId, { kind: "status", status: "running" });
     return this.#save(reviewId, await this.#runner.decide(reviewId, decision));
   }
 
@@ -100,7 +108,10 @@ export class ReviewService {
     assertTransition("awaiting_approval", "expired");
     const expired = await this.#db.update(reviews).set({ status: "expired", updatedAt: new Date() })
       .where(and(eq(reviews.status, "awaiting_approval"), lte(reviews.approvalExpiresAt, new Date()))).returning({ id: reviews.id });
-    for (const { id } of expired) await traceEvent({ reviewId: id, log: this.#log }, "review_expired", "workflow", "Nobody decided in time, so the review expired.");
+    for (const { id } of expired) {
+      await traceEvent({ reviewId: id, log: this.#log }, "review_expired", "workflow", "Nobody decided in time, so the review expired.");
+      this.#notify(id, { kind: "status", status: "expired" });
+    }
     return expired.length;
   }
 
@@ -110,24 +121,37 @@ export class ReviewService {
    */
   async recover(): Promise<{ finished: number; failed: number }> {
     const count = { finished: 0, failed: 0 };
-    const interrupted = await this.#db.select().from(reviews).leftJoin(approvalDecisions, eq(approvalDecisions.reviewId, reviews.id)).where(inArray(reviews.status, ["queued", "running"]));
-    for (const { reviews: review, approval_decisions: saved } of interrupted) {
-      if (saved) {
-        const { decision, comment, reviewer } = saved;
-        await this.#save(review.id, await this.#runner.finish(review.id, { decision, comment, reviewer }));
-        count.finished += 1;
-      } else {
-        const outcome = systemFault("The application stopped while this review was running. Start a new review.");
-        await this.#move(review.id, review.status, "failed", { outcome });
-        await traceEvent({ reviewId: review.id, log: this.#log }, "review_failed", "workflow", outcome.message);
-        count.failed += 1;
-      }
+    const interrupted = await this.#db.select({ id: reviews.id }).from(reviews).where(inArray(reviews.status, ["queued", "running"]));
+    for (const { id } of interrupted) {
+      const result = await this.settle(id);
+      if (result) count[result] += 1;
     }
     return count;
   }
 
+  /** Brings one interrupted review to an end. Call it only when nothing is running that review. */
+  async settle(reviewId: string): Promise<"finished" | "failed" | null> {
+    const review = await this.#get(reviewId);
+    if (review.status !== "queued" && review.status !== "running") return null;
+    const [saved] = await this.#db.select().from(approvalDecisions).where(eq(approvalDecisions.reviewId, reviewId));
+    if (saved) {
+      const { decision, comment, reviewer } = saved;
+      await this.#save(reviewId, await this.#runner.finish(reviewId, { decision, comment, reviewer }));
+      return "finished";
+    }
+    const outcome = systemFault("The application was interrupted while this review was running. Start a new review.");
+    await traceEvent({ reviewId, log: this.#log }, "review_failed", "workflow", outcome.message);
+    await this.#move(reviewId, review.status, "failed", { outcome });
+    return "failed";
+  }
+
   /** Everything needed to understand a review later, including failed steps. */
   async history(reviewId: string) {
+    const [record, state] = await Promise.all([this.#record(reviewId), this.#runner.state(reviewId)]);
+    return { ...record, state };
+  }
+
+  async #record(reviewId: string) {
     const review = await this.#get(reviewId);
     const [steps, events, [decision]] = await Promise.all([
       this.#db.select().from(reviewSteps).where(eq(reviewSteps.reviewId, reviewId)).orderBy(asc(reviewSteps.startedAt), asc(reviewSteps.id)),
@@ -139,8 +163,42 @@ export class ReviewService {
       steps: steps.map(({ id: _id, reviewId: _reviewId, startedAt, ...step }): StepRecord => ({ ...step, startedAt: startedAt.toISOString() })),
       events,
       decision: decision ?? null,
-      state: await this.#runner.state(reviewId),
     };
+  }
+
+  /** The same record in the shape the browser receives. */
+  async detail(reviewId: string): Promise<ReviewDetail> {
+    const { review, steps, events, decision } = await this.#record(reviewId);
+    const { id, caseId, caseSnapshot, mode, status, recommendation, policyOutcome, outcome, approvalExpiresAt, createdAt } = review;
+    return {
+      id, caseId, caseSnapshot, mode, status, recommendation, policyOutcome, outcome, steps,
+      approvalExpiresAt: approvalExpiresAt?.toISOString() ?? null,
+      createdAt: createdAt.toISOString(),
+      events: events.map((e) => ({ ...e, at: e.at.toISOString() })),
+      decision: decision && { decision: decision.decision, comment: decision.comment, reviewer: decision.reviewer, decidedAt: decision.decidedAt.toISOString() },
+    };
+  }
+
+  /** Every case with its most recent review, newest case first. */
+  async listCases(): Promise<CaseListItem[]> {
+    const [rows, latest] = await Promise.all([
+      this.#db.select().from(cases).orderBy(desc(cases.createdAt), asc(cases.id)).limit(200),
+      this.#db.selectDistinctOn([reviews.caseId], { id: reviews.id, caseId: reviews.caseId, status: reviews.status, outcome: reviews.outcome, createdAt: reviews.createdAt })
+        .from(reviews).orderBy(reviews.caseId, desc(reviews.createdAt)),
+    ]);
+    const byCase = new Map(latest.map(({ caseId, createdAt, ...review }) => [caseId, { ...review, createdAt: createdAt.toISOString() }]));
+    return rows.map(({ id, payload }) => ({ case: payload, latestReview: byCase.get(id) ?? null }));
+  }
+
+  async addCase(payload: OnboardingCase): Promise<OnboardingCase> {
+    const [row] = await this.#db.insert(cases).values({ id: payload.id, title: payload.title, payload }).onConflictDoNothing().returning({ id: cases.id });
+    if (!row) throw new ConflictError(`A case with the id "${payload.id}" already exists.`);
+    return payload;
+  }
+
+  /** Proves that the database answers. */
+  async ping(): Promise<void> {
+    await this.#db.execute(sql`select 1`);
   }
 
   list(limit = 20) {
@@ -177,6 +235,7 @@ export class ReviewService {
   async #move(reviewId: string, from: ReviewStatus, to: ReviewStatus, values: Partial<ReviewRow> = {}): Promise<ReviewRow | undefined> {
     assertTransition(from, to);
     const [row] = await this.#db.update(reviews).set({ ...values, status: to, updatedAt: new Date() }).where(and(eq(reviews.id, reviewId), eq(reviews.status, from))).returning();
+    if (row) this.#notify(reviewId, { kind: "status", status: row.status });
     return row;
   }
 }
