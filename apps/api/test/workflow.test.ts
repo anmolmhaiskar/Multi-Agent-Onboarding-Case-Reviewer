@@ -1,6 +1,7 @@
 import { SPECIALISTS, type DocumentAssessment, type Recommendation } from "@onboarding/contracts";
 import { describe, expect, it } from "vitest";
-import type { ModelClient } from "../src/llm/model-client.ts";
+import { MemorySaver } from "@langchain/langgraph";
+import { ModelCallError, type ModelClient } from "../src/llm/model-client.ts";
 import { MAX_MODEL_CALLS_PER_REVIEW } from "../src/orchestration/policy/execution.ts";
 import { ReviewRunner } from "../src/orchestration/review-runner.ts";
 import { APPROVAL, EXCEPTION, sample, setup } from "./helpers.ts";
@@ -52,6 +53,7 @@ describe("supervisor workflow", () => {
     const { status, outcome, state } = await runner.start("r", sample("clean"), EXCEPTION);
     expect(status).toBe("failed");
     expect(outcome).toMatchObject({ exitReason: "agent_failed", finalDecision: null });
+    expect(state.errors).toEqual([{ source: agent, code: "unavailable", message: "Simulated model failure." }]);
     expect(state[`${agent}Report`]).toMatchObject({ status: "failed", error: { code: "unavailable" }, meta: { attempts: 2 } });
     for (const other of SPECIALISTS.filter((s) => s !== agent)) expect(state[`${other}Report`]?.status).toBe("completed");
     expect(agentCalls()).not.toContain("recommendation");
@@ -119,26 +121,33 @@ describe("agent output", () => {
     expect((await runner.start("r", sample("clean"), EXCEPTION)).outcome).toMatchObject({ status: "failed", exitReason: "agent_failed" });
   });
 
-  it("uses the backup model after a temporary error", async () => {
-    const { model, runner } = setup();
-    const generate = model.generate.bind(model);
+  const failOnce = (error: Error) => {
+    const context = setup();
+    const generate = context.model.generate.bind(context.model);
     let failed = false;
-    model.generate = async (request) => {
-      if (request.agent === "risk" && !failed) { failed = true; throw new Error("socket closed"); }
-      return generate(request);
+    context.model.generate = async (request) => {
+      if (request.agent !== "risk" || failed) return generate(request);
+      failed = true;
+      throw error;
     };
-    // An unclassified error is not retried, so the review fails safely.
-    expect((await runner.start("r", sample("clean"), EXCEPTION)).state.riskReport).toMatchObject({ status: "failed", error: { code: "internal" } });
+    return context.runner.start("r", sample("clean"), EXCEPTION);
+  };
 
-    const second = setup();
-    const original = second.model.generate.bind(second.model);
-    let once = false;
-    const { ModelCallError } = await import("../src/llm/model-client.ts");
-    second.model.generate = async (request) => {
-      if (request.agent === "risk" && !once) { once = true; throw new ModelCallError("rate_limited", "slow down", 1); }
-      return original(request);
-    };
-    expect((await second.runner.start("r", sample("clean"), EXCEPTION)).state.riskReport?.meta).toMatchObject({ attempts: 2, model: "mock-fallback" });
+  it("uses the backup model after a temporary error", async () => {
+    const { status, state } = await failOnce(new ModelCallError("rate_limited", "slow down", 1));
+    expect(status).toBe("completed");
+    expect(state.riskReport?.meta).toMatchObject({ attempts: 2, model: "mock-fallback" });
+  });
+
+  it("repairs on the same model when the answer was not JSON", async () => {
+    const { status, state } = await failOnce(new ModelCallError("invalid_output", "not JSON"));
+    expect(status).toBe("completed");
+    expect(state.riskReport?.meta).toMatchObject({ attempts: 2, model: "mock" });
+  });
+
+  it("does not retry an error it does not recognise", async () => {
+    const { state } = await failOnce(new Error("bug"));
+    expect(state.riskReport).toMatchObject({ status: "failed", error: { code: "internal" }, meta: { attempts: 1 } });
   });
 });
 
@@ -152,7 +161,6 @@ describe("limits", () => {
   it("ends a review that runs out of time, even if a model ignores cancellation", async () => {
     const hang: ModelClient = { mode: "mock", generate: () => new Promise(() => {}) };
     const { trace, outcomes } = setup();
-    const { MemorySaver } = await import("@langchain/langgraph");
     const runner = new ReviewRunner({ model: hang, trace, outcomes, checkpointer: new MemorySaver(), reviewMs: 40 });
     expect((await runner.start("r", sample("clean"), EXCEPTION)).outcome).toMatchObject({ status: "failed", exitReason: "time_limit" });
   });
@@ -177,7 +185,18 @@ describe("autonomy and approval", () => {
     const result = await runner.start("r", sample(id), EXCEPTION);
     expect(result.state.recommendation?.decision).toBe("approve");
     expect(result.status).toBe("awaiting_approval");
+    // The model said "low", but the coded facts set a floor.
+    if (id === "risk") expect(result.state.riskReport).toMatchObject({ riskLevel: "high" });
     expect(outcomes.recorded.size).toBe(0);
+  });
+
+  it("reports a system fault, not success, when the outcome cannot be recorded", async () => {
+    const { model, trace } = setup();
+    const outcomes = { record: () => { throw new Error("disk full"); } };
+    const runner = new ReviewRunner({ model, trace, outcomes, checkpointer: new MemorySaver() });
+    const { outcome } = await runner.start("r", sample("clean"), EXCEPTION);
+    expect(outcome).toMatchObject({ status: "failed", exitReason: "system_error", finalDecision: null });
+    expect(trace.events.at(-1)?.type).toBe("review_failed");
   });
 
   it("resumes after a restart without running any agent again, and acts once", async () => {

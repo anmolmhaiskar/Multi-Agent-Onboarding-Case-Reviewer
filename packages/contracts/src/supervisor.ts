@@ -10,7 +10,7 @@ export type SpecialistTask = z.infer<typeof SpecialistTaskSchema>;
 
 /** Turn 1. All three keys are required, so a specialist cannot be skipped. */
 export const DelegateSpecialistsSchema = z.strictObject({
-  action: z.literal("delegate_specialists"),
+  action: z.enum(["delegate_specialists"]),
   tasks: z.strictObject({
     document: SpecialistTaskSchema,
     identity: SpecialistTaskSchema,

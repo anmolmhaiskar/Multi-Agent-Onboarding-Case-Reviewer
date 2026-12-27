@@ -5,7 +5,7 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "test": "vitest run",
-    "review": "node --env-file-if-exists=../../.env src/cli/review.ts"
+    "review": "node src/cli/review.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

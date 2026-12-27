@@ -98,7 +98,7 @@ export async function runAgent<Input, Output>(agent: AgentDefinition<Input, Outp
     const how = step.action === "repair" ? "Asking it to correct the answer" : "Trying the backup model";
     traceEvent(ctx, "agent_retry", agent.name, `${agent.label} ${REASON[failure.code]}. ${how} (attempt ${meta.attempts + 1} of ${EXECUTION_LIMITS.attemptsPerRun}).`);
     if (step.action === "repair") {
-      repair = rejected;
+      repair = rejected ?? { previousOutput: "", problems: [failure.message] };
     } else {
       useFallback = true;
       await pause(step.delayMs, ctx.signal);

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { AgentNameSchema, type AgentReport } from "@onboarding/contracts";
@@ -20,6 +21,9 @@ if (!selected) exit(`Unknown case. Choose one of: ${cases.map((c) => c.id).join(
 if (args.mode !== "exception" && args.mode !== "approval") exit("Unknown mode. Choose exception or approval.");
 const failing = AgentNameSchema.optional().safeParse(args.fail);
 if (!failing.success) exit(`Unknown agent. Choose one of: ${AgentNameSchema.options.join(", ")}`);
+
+const envFile = new URL("../../../../.env", import.meta.url);
+if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 let model;
 try {
