@@ -26,7 +26,7 @@ The most important idea in the project:
 
 An AI model can make mistakes. So our code checks every AI answer, and no AI answer can approve a customer by itself.
 
-All customers in this project are invented. For now you use the app from the terminal. The web API and the dashboard are not built yet.
+All customers in this project are invented. You can use the app in the browser or from the terminal. Both use the same review code.
 
 ## 2. Words you need to know
 
@@ -44,6 +44,9 @@ All customers in this project are invented. For now you use the app from the ter
 | **Checkpoint** | A saved copy of the state, so a review can continue after a restart |
 | **ORM** | A tool for using database tables from TypeScript. We use Drizzle |
 | **Migration** | A file of SQL that creates or changes the tables |
+| **API** | The part of the program that answers requests from the browser |
+| **Event stream (SSE)** | A connection that stays open, so the server can send news to the browser at once |
+| **Worker thread** | A second line of work in Node, used for heavy calculation |
 
 ## 3. The big picture
 
@@ -59,9 +62,12 @@ trial1/
     agents/               The five AI agents and the coded checks
     llm/                  Talks to OpenAI, or to the mock
     db/                   Database tables and connection
+    http/                 The web API and the live stream
+    screening/            Watchlist name check in worker threads
     events/ actions/ config/
   apps/api/test/          Automated tests
-  data/                   Five invented customers
+  apps/web/src/           The dashboard in the browser
+  data/                   Six invented customers
 ```
 
 ### Who calls whom
@@ -82,6 +88,20 @@ orchestration/nodes.ts           does the work of each step
 agents/run-agent.ts              calls one agent, checks its answer, tries again
    |
 llm/openai-model.ts              sends the request to OpenAI
+```
+
+In the browser the start is different, and the rest is the same:
+
+```
+You click "Start review"
+   |
+web: case-panel.tsx              sends the request
+   |
+http/app.ts                      checks it and answers at once
+   |
+services/review-dispatcher.ts    runs it when there is a free place
+   |
+services/review-service.ts       ...and on as above
 ```
 
 Each layer talks to the one below it. For example, the agents know nothing about database tables. This makes each part easier to change and test.
@@ -144,7 +164,7 @@ From here LangGraph calls our nodes in the right order. All the nodes are in [or
 **Node:** `initialize`
 **Files:** the `checks.ts` file of each specialist
 
-Before any AI is used, plain code runs 23 checks on this case. Code is better than AI at simple facts, such as "is this date in the past?".
+Before any AI is used, plain code runs 24 checks on this case. Code is better than AI at simple facts, such as "is this date in the past?".
 
 Every check gets one of four results:
 
@@ -154,6 +174,8 @@ Every check gets one of four results:
 | `fail` | A clear problem | The address is different |
 | `unknown` | The information is missing | No sanctions result was given |
 | `borderline` | Code cannot decide, so an agent must judge | "Jon" and "Jonathan" |
+
+One of these checks compares the name with a watchlist of 50,000 invented names. That is slow work, so it runs in a **worker thread**, and the server can still answer other people meanwhile. If the check cannot run, the result is `unknown` and never `pass`.
 
 For Elena, two checks fail: the politically exposed flag, and deposits compared with income.
 
@@ -245,6 +267,16 @@ The graph continues from where it paused. No agent runs again.
 
 The function `authorise` checks that a person or the policy really allowed this. Then the outcome is recorded, once only. The status becomes `completed`.
 
+### How the browser sees all this live
+**Files:** [events/review-hub.ts](../apps/api/src/events/review-hub.ts), [http/review-stream.ts](../apps/api/src/http/review-stream.ts) and [use-review.ts](../apps/web/src/features/reviews/use-review.ts)
+
+1. A step or event is saved in Postgres.
+2. `ReviewHub` announces it inside the server.
+3. The stream sends it to every browser that has this review open.
+4. `applyMessage` adds it to the page's data, and React draws the change.
+
+A new connection first gets a **snapshot**, which is everything so far. So if the connection breaks, the browser connects again and has missed nothing.
+
 ### What about other cases?
 
 | Situation | What is different |
@@ -253,7 +285,7 @@ The function `authorise` checks that a person or the policy really allowed this.
 | **Always ask a person** (`--mode approval`) | Even a clean case waits for you |
 | **An agent fails twice** | The other specialists still finish. Then step 7 sends the review to `fail_review`. Nothing is approved |
 | **Nobody decides in time** | The status becomes `expired`, and no action can happen |
-| **The program crashes** | Run `pnpm review --recover`. A saved decision is carried out. A half-finished review is marked as failed |
+| **The program crashes** | The server cleans up when it starts again. From the terminal, run `pnpm review --recover`. A saved decision is carried out. A half-finished review is marked as failed |
 
 ## 5. Every file explained
 
@@ -271,6 +303,7 @@ We write each schema once with Zod and get two things from it: a check while the
 | [supervisor.ts](../packages/contracts/src/supervisor.ts) | The supervisor's two answers: the tasks, and "continue or stop" | The supervisor agent, state |
 | [review.ts](../packages/contracts/src/review.ts) | Modes, statuses, policy result, a person's decision, final outcome, timeline events | Policy, service, database |
 | [step.ts](../packages/contracts/src/step.ts) | The saved record of one step, including rejected answers and reasons | `run-agent.ts`, state, database |
+| [api.ts](../packages/contracts/src/api.ts) | What the browser and the server send each other | API, dashboard |
 | [index.ts](../packages/contracts/src/index.ts) | Exports all of the above, so others can import from `@onboarding/contracts` | Everyone |
 
 **A useful detail:** a failed report has no `findings` field. So if a programmer forgets to check for failure, TypeScript shows an error. A failure can never look like "no problems found".
@@ -282,7 +315,7 @@ We write each schema once with Zod and get two things from it: a check while the
 |---|---|
 | [review.ts](../apps/api/src/cli/review.ts) | The `pnpm review` command. Runs, lists, shows, decides and recovers reviews |
 | [render.ts](../apps/api/src/cli/render.ts) | Turns a saved review into readable text. `renderShort` is the normal view, and `renderDetails` is for `--details` |
-| [evaluate.ts](../apps/api/src/cli/evaluate.ts) | The `pnpm evaluate` command. Runs all five cases and compares the results with the expected answers. It does not use the database |
+| [evaluate.ts](../apps/api/src/cli/evaluate.ts) | The `pnpm evaluate` command. Runs all six cases and compares the results with the expected answers. It does not use the database |
 
 ### 5.3 Service: managing a review
 **Folder:** `apps/api/src/services/`
@@ -298,6 +331,10 @@ We write each schema once with Zod and get two things from it: a check while the
 | `recover` | Cleans up after a crash |
 | `history` | Collects everything about one review |
 | `list` | Returns recent reviews |
+| `detail` | Collects one review for the dashboard |
+| `listCases`, `addCase` | Reads and adds customers |
+
+[review-dispatcher.ts](../apps/api/src/services/review-dispatcher.ts) controls how many reviews run together: five at a time, with 50 waiting. If more arrive, the API answers "busy". This protects the server and the AI provider.
 
 ### 5.4 Orchestration: the workflow
 **Folder:** `apps/api/src/orchestration/`
@@ -345,7 +382,7 @@ Each specialist has a folder with the same three files:
 |---|---|---|---|
 | Document | [checks.ts](../apps/api/src/agents/document/checks.ts): required documents, dates, missing details | [prompt.ts](../apps/api/src/agents/document/prompt.ts) | [agent.ts](../apps/api/src/agents/document/agent.ts) |
 | Identity | [checks.ts](../apps/api/src/agents/identity/checks.ts): names, birth dates, addresses, employer | [prompt.ts](../apps/api/src/agents/identity/prompt.ts) | [agent.ts](../apps/api/src/agents/identity/agent.ts) |
-| Risk | [checks.ts](../apps/api/src/agents/risk/checks.ts): risk flags, deposits compared with income | [prompt.ts](../apps/api/src/agents/risk/prompt.ts) | [agent.ts](../apps/api/src/agents/risk/agent.ts) |
+| Risk | [checks.ts](../apps/api/src/agents/risk/checks.ts): risk flags, deposits compared with income, watchlist | [prompt.ts](../apps/api/src/agents/risk/prompt.ts) | [agent.ts](../apps/api/src/agents/risk/agent.ts) |
 | Supervisor | None. It uses the results of the others | [prompt.ts](../apps/api/src/agents/supervisor/prompt.ts): one prompt for each turn | [agent.ts](../apps/api/src/agents/supervisor/agent.ts): one definition for each turn |
 | Recommendation | None. It uses the reports | [prompt.ts](../apps/api/src/agents/recommendation/prompt.ts): when to approve, refer or reject | [agent.ts](../apps/api/src/agents/recommendation/agent.ts) |
 
@@ -399,7 +436,59 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 
 **Why save both?** Checkpoints let the program **continue** a review. Our tables let people **read** about it.
 
-### 5.9 Small helper files
+### 5.9 Web API
+**Folder:** `apps/api/src/http/`
+
+| File | What it does |
+|---|---|
+| [server.ts](../apps/api/src/server.ts) | Starts everything, cleans up after a crash and stops politely |
+| [app.ts](../apps/api/src/http/app.ts) | The list of addresses the browser can call |
+| [review-stream.ts](../apps/api/src/http/review-stream.ts) | The live stream of one review |
+| [errors.ts](../apps/api/src/http/errors.ts) | Turns every error into one clear shape, without internal details |
+
+| Request | Purpose |
+|---|---|
+| `GET /api/health`, `GET /api/info` | Is the server well? Is the AI simulated? |
+| `GET /api/cases`, `POST /api/cases` | List or add customers |
+| `POST /api/reviews` | Start a review. Answers at once |
+| `GET /api/reviews/:id` | Everything about one review |
+| `GET /api/reviews/:id/stream` | The live stream |
+| `POST /api/reviews/:id/decision` | A person's decision |
+
+### 5.10 Screening in worker threads
+**Folder:** `apps/api/src/screening/`
+
+| File | What it does |
+|---|---|
+| [match.ts](../apps/api/src/screening/match.ts) | Creates the invented watchlist and measures how similar two names are |
+| [screen.worker.ts](../apps/api/src/screening/screen.worker.ts) | The code that runs inside a worker thread |
+| [name-screener.ts](../apps/api/src/screening/name-screener.ts) | Sends names to the workers, with a time limit |
+
+**Why not use threads for the AI calls too?** Waiting for OpenAI uses almost no processor time. Node can wait for many answers at once without threads.
+
+### 5.11 Dashboard
+**Folder:** `apps/web/src/`
+
+| File | What it does |
+|---|---|
+| [main.tsx](../apps/web/src/main.tsx), [app.tsx](../apps/web/src/app.tsx) | Start the page, show the header and choose the screen |
+| [styles.css](../apps/web/src/styles.css) | Colours, font and shared looks |
+| [api.ts](../apps/web/src/lib/api.ts) | Sends requests and turns failures into clear messages |
+| [queries.ts](../apps/web/src/lib/queries.ts) | Says how long loaded data stays fresh |
+| [format.ts](../apps/web/src/lib/format.ts) | Dates, amounts and names as text |
+| [ui.tsx](../apps/web/src/components/ui.tsx) | Buttons, labels, icons and error boxes |
+| [cases-page.tsx](../apps/web/src/features/cases/cases-page.tsx), [case-panel.tsx](../apps/web/src/features/cases/case-panel.tsx) | The case list, one case and the start button |
+| [new-case-dialog.tsx](../apps/web/src/features/cases/new-case-dialog.tsx) | Add a case from text or a file |
+| [review-page.tsx](../apps/web/src/features/reviews/review-page.tsx) | Puts the review screen together |
+| [use-review.ts](../apps/web/src/features/reviews/use-review.ts) | Loads a review and listens to the live stream |
+| [review-model.ts](../apps/web/src/features/reviews/review-model.ts) | Works out what to show from saved data. No React here, so it is easy to test |
+| [agent-pipeline.tsx](../apps/web/src/features/reviews/agent-pipeline.tsx), [step-detail.tsx](../apps/web/src/features/reviews/step-detail.tsx) | The list of steps, and the details of one step |
+| [outcome-card.tsx](../apps/web/src/features/reviews/outcome-card.tsx) | The AI's advice, the final decision and the form for a person |
+| [activity.tsx](../apps/web/src/features/reviews/activity.tsx) | Messages between agents and the execution log |
+
+**Where is the state?** Data from the server is kept in one place, the TanStack Query cache. The live stream updates that same place. Only small things, such as the text you are typing, live inside a component.
+
+### 5.12 Small helper files
 
 | File | What it does |
 |---|---|
@@ -407,9 +496,9 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | [record-outcome.ts](../apps/api/src/actions/record-outcome.ts) | Describes the final action. It is only simulated, and it accepts only an authorised outcome |
 | [env.ts](../apps/api/src/config/env.ts) | Reads settings from `.env` and stops with a clear message if one is missing |
 | [sample-cases.ts](../apps/api/src/sample-cases.ts) | Reads and validates the sample customers |
-| [sample-cases.json](../data/sample-cases.json) | The five invented customers |
+| [sample-cases.json](../data/sample-cases.json) | The six invented customers |
 
-### 5.10 Tests
+### 5.13 Tests
 **Folder:** `apps/api/test/`
 
 | File | What it proves |
@@ -420,18 +509,24 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | [lifecycle.test.ts](../apps/api/test/lifecycle.test.ts) | Only allowed status changes are possible |
 | [openai-model.test.ts](../apps/api/test/openai-model.test.ts) | OpenAI errors are understood correctly, using a small fake server |
 | [review-service.db.test.ts](../apps/api/test/review-service.db.test.ts) | Saving, deciding, expiring and recovering with a real Postgres |
+| [api.db.test.ts](../apps/api/test/api.db.test.ts) | The web API and live stream work over real HTTP |
+| [dispatcher.test.ts](../apps/api/test/dispatcher.test.ts) | Only the allowed number of reviews run together |
+| [screening.test.ts](../apps/api/test/screening.test.ts) | Name matching works, and a broken worker never means "pass" |
+| [review-model.test.ts](../apps/web/test/review-model.test.ts) | The dashboard shows the right status for each step |
+| [test-database.ts](../apps/api/test/test-database.ts) | Prepares a separate database for tests |
 | [helpers.ts](../apps/api/test/helpers.ts) | Shared setup for the other tests |
 
-### 5.11 Project setup files
+### 5.14 Project setup files
 
 | File | What it does |
 |---|---|
 | [package.json](../package.json) | The commands you can run from the main folder |
-| [apps/api/package.json](../apps/api/package.json), [packages/contracts/package.json](../packages/contracts/package.json) | The commands and libraries of each part |
+| [apps/api/package.json](../apps/api/package.json), [apps/web/package.json](../apps/web/package.json), [packages/contracts/package.json](../packages/contracts/package.json) | The commands and libraries of each part |
 | [pnpm-workspace.yaml](../pnpm-workspace.yaml) | Tells pnpm that this folder contains several packages |
 | [pnpm-lock.yaml](../pnpm-lock.yaml) | The exact library versions. Created by pnpm, so do not edit it |
 | [tsconfig.base.json](../tsconfig.base.json) | Strict TypeScript rules for the whole project |
 | [apps/api/tsconfig.json](../apps/api/tsconfig.json), [packages/contracts/tsconfig.json](../packages/contracts/tsconfig.json) | Use those rules in each part |
+| [vite.config.ts](../apps/web/vite.config.ts) | Settings for building the dashboard |
 | [docker-compose.yml](../docker-compose.yml) | Starts Postgres on your computer |
 | [.env.example](../.env.example) | Shows which settings you need. Copy it to `.env` |
 | [.gitignore](../.gitignore) | Files that Git must not save, such as `.env` with your secret key |
@@ -444,13 +539,13 @@ You need Node 24, pnpm and Docker. Run these from the main folder:
 pnpm install
 cp .env.example .env          # skip this if you already have a .env file
 pnpm db:setup
-pnpm review --case clean
+pnpm dev                      # then open http://127.0.0.1:5173
 pnpm test
 ```
 
 The copied `.env` uses the mock, so no key is needed.
 
-Then try these, and look for the steps from section 4:
+You can also work in the terminal. Try these, and look for the steps from section 4:
 
 | Command | Watch for |
 |---|---|
@@ -470,6 +565,8 @@ Then try these, and look for the steps from section 4:
 | Change tries or time limits | `policy/execution.ts` |
 | Change the order of steps | `graph.ts` and `nodes.ts` |
 | Change a table | `db/schema.ts`, then run `pnpm --filter @onboarding/api db:generate` and `pnpm db:setup` |
+| Change the look of the dashboard | `apps/web/src/styles.css` and `components/ui.tsx` |
+| Add a request to the API | `http/app.ts`, `packages/contracts/src/api.ts` and `apps/web/src/lib/api.ts` |
 | Add a sample customer | `data/sample-cases.json`, and the expected results in `evaluate.ts` and `checks.test.ts` |
 
 After any change, run `pnpm typecheck` and `pnpm test`. After changing a prompt, also run `pnpm evaluate`. If `.env` is set to OpenAI, that command uses your key and costs a little money.
@@ -483,6 +580,7 @@ After any change, run `pnpm typecheck` and `pnpm test`. After changing a prompt,
 5. [run-agent.ts](../apps/api/src/agents/run-agent.ts): how an agent is called and checked
 6. [decision.ts](../apps/api/src/orchestration/policy/decision.ts): why AI cannot approve by itself
 7. [review-service.ts](../apps/api/src/services/review-service.ts): how it is all saved
+8. [app.ts](../apps/api/src/http/app.ts) and [use-review.ts](../apps/web/src/features/reviews/use-review.ts): how the browser gets live news
 
 ## 9. Check your understanding
 
