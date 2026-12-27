@@ -185,11 +185,11 @@ export class ReviewService {
   async listCases(): Promise<CaseListItem[]> {
     const [rows, latest] = await Promise.all([
       this.#db.select().from(cases).orderBy(desc(cases.createdAt), asc(cases.id)).limit(200),
-      this.#db.selectDistinctOn([reviews.caseId], { id: reviews.id, caseId: reviews.caseId, status: reviews.status, outcome: reviews.outcome, createdAt: reviews.createdAt })
+      this.#db.selectDistinctOn([reviews.caseId], { id: reviews.id, caseId: reviews.caseId, status: reviews.status, outcome: reviews.outcome, recommendation: reviews.recommendation, createdAt: reviews.createdAt })
         .from(reviews).orderBy(reviews.caseId, desc(reviews.createdAt)),
     ]);
-    const byCase = new Map(latest.map(({ caseId, createdAt, ...review }) => [caseId, { ...review, createdAt: createdAt.toISOString() }]));
-    return rows.map(({ id, payload }) => ({ case: payload, latestReview: byCase.get(id) ?? null }));
+    const byCase = new Map(latest.map(({ caseId, createdAt, recommendation, ...review }) => [caseId, { ...review, rationale: recommendation?.rationale ?? null, createdAt: createdAt.toISOString() }]));
+    return rows.map(({ id, payload }) => ({ case: payload, latestReview: byCase.get(id) ?? null, originals: originalsOf(id) }));
   }
 
   /** Every review of one case, newest first. */

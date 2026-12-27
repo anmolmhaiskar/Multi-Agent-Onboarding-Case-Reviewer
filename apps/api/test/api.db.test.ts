@@ -1,11 +1,12 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { ReviewDetail, StartReview, StreamMessage } from "@onboarding/contracts";
+import type { Monitoring, ReviewDetail, RuleBook, ScreeningRow, StartReview, StreamMessage } from "@onboarding/contracts";
 import { pino } from "pino";
 import { afterEach, describe, expect, it } from "vitest";
 import { ReviewHub } from "../src/events/review-hub.ts";
 import { createApp } from "../src/http/app.ts";
 import { MockModel } from "../src/llm/mock-model.ts";
+import { Insights } from "../src/services/insights.ts";
 import { ReviewDispatcher, type DispatcherOptions } from "../src/services/review-dispatcher.ts";
 import { ReviewService } from "../src/services/review-service.ts";
 import { APPROVAL, clearScreener, EXCEPTION, sample } from "./helpers.ts";
@@ -20,7 +21,7 @@ async function startApi({ delayMs = 0, modelMode = "mock" as const, ...options }
   const hub = new ReviewHub();
   const service = new ReviewService({ db, checkpointer, model: new MockModel({ delayMs }), screener: clearScreener, approvalTtlMs: 3_600_000, onMessage: hub.publish });
   const dispatcher = new ReviewDispatcher(service, options);
-  const { app, endStreams } = createApp({ service, dispatcher, hub, logger: pino({ level: "silent" }), info: { modelMode }, mockDelayMs: 0 });
+  const { app, endStreams } = createApp({ service, dispatcher, hub, screener: clearScreener, insights: new Insights(db), logger: pino({ level: "silent" }), info: { modelMode, tracing: false }, mockDelayMs: 0 });
   const server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
   cleanUp.push(async () => {
@@ -154,6 +155,33 @@ describe("requests", () => {
     expect(await file.text()).toContain("212 Harbour Road");
     for (const path of ["documents/documents/DOC-9", "nope/documents/DOC-1", "clean/documents/..%2Fclean%2FDOC-1", "..%2Fdocuments%2Fclean/documents/DOC-1"])
       expect((await fetch(`${base}/cases/${path}`)).status).toBe(404);
+  });
+
+  it("summarises reviews, failures, screening and rules from saved data", async () => {
+    const { base, start, post } = await startApi();
+    const get = async (path: string) => (await fetch(`${base}${path}`)).json();
+    for (const [id, simulateFailure] of [["clean", null], ["risk", null], ["documents", { agent: "risk", kind: "outage" } as const]] as const) {
+      const { body } = await start(id, { simulateFailure });
+      await readStream(`${base}/reviews/${body.reviewId}/stream`, (m) => m.kind === "snapshot" && !["queued", "running"].includes(m.review.status));
+    }
+    const monitoring = (await get("/monitoring")) as Monitoring;
+    expect(monitoring.reviews).toEqual({ completed: 1, awaiting_approval: 1, failed: 1 });
+    expect(monitoring.averageMs).toBeGreaterThan(0);
+    expect(monitoring.steps.find((s) => s.step === "risk")).toMatchObject({ runs: 3, failed: 1, retried: 1 });
+    expect(monitoring.failures).toMatchObject([{ caseId: "documents", customer: "Tomas Verrin", step: "risk", code: "unavailable", message: null }]);
+    expect(monitoring.graph.nodes).toContain("human_approval");
+    expect(monitoring.graph.edges).toContainEqual({ from: "supervisor", to: "risk_agent", conditional: true });
+
+    const screening = (await get("/screening")) as ScreeningRow[];
+    expect(screening.find((r) => r.caseId === "clean")?.watchlist).toMatchObject({ status: "pass" });
+    expect(screening.find((r) => r.caseId === "watchlist")?.watchlist).toBeNull();
+    const rules = (await get("/rules")) as RuleBook;
+    expect(rules.approval.find((r) => r.rule === "RISK_FLAG")?.used).toBe(1);
+    expect(rules.approval.find((r) => r.rule === "MODE_REQUIRES_APPROVAL")?.used).toBe(0);
+
+    expect(await (await post("/screening/check", { name: "Any Name" })).json()).toEqual({ status: "clear" });
+    expect((await post("/screening/check", { name: "" })).status).toBe(400);
+    expect(await get("/tracing")).toEqual({ url: null });
   });
 
   it("answers bad input with a clear status", async () => {

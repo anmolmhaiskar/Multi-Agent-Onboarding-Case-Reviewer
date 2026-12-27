@@ -10,6 +10,7 @@
     "review": "node src/cli/review.ts",
     "evaluate": "node src/cli/evaluate.ts",
     "test:db": "vitest run db.test",
+    "studio": "pnpm dlx @langchain/langgraph-cli@1.10.3 dev",
     "sample-documents": "node src/cli/sample-documents.ts",
     "db:generate": "drizzle-kit generate",
     "db:setup": "node src/db/setup.ts"
@@ -33,6 +34,7 @@
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
     "helmet": "^9.0.0",
+    "langsmith": "0.16.2",
     "p-limit": "^7.3.3",
     "pg": "^8.23.1",
     "pino": "^10.4.0",

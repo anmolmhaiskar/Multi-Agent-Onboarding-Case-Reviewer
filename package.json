@@ -10,6 +10,7 @@
     "dev": "pnpm db:up && concurrently -k -n api,web -c blue,magenta \"pnpm --silent --filter @onboarding/api dev\" \"pnpm --silent --filter @onboarding/web dev\"",
     "build": "pnpm --filter @onboarding/web build",
     "start": "pnpm --silent --filter @onboarding/api start",
+    "studio": "pnpm --filter @onboarding/api studio",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @onboarding/api --filter @onboarding/web test",
     "review": "pnpm --silent --filter @onboarding/api review",

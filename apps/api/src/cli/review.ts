@@ -3,11 +3,12 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { AgentNameSchema, type TraceEvent } from "@onboarding/contracts";
 import { z } from "zod";
-import { approvalTtlFromEnv, databaseUrlFromEnv, loadEnvFile, modelFromEnv } from "../config/env.ts";
+import { approvalTtlFromEnv, databaseUrlFromEnv, loadEnvFile, modelFromEnv, tracingFromEnv } from "../config/env.ts";
 import { connect } from "../db/client.ts";
 import { failingMock } from "../llm/mock-model.ts";
 import { DecisionError } from "../orchestration/review-runner.ts";
 import { WatchlistScreener } from "../screening/name-screener.ts";
+import { flushTraces, startTracing } from "../observability/tracing.ts";
 import { ReviewService } from "../services/review-service.ts";
 import { renderDetails, renderShort } from "./render.ts";
 
@@ -44,6 +45,7 @@ async function main() {
   if (args.mode !== "exception" && args.mode !== "approval") throw new UsageError("Unknown mode. Choose exception or approval.");
   for (const id of [args.show, args.decide]) if (id !== undefined && !z.uuid().safeParse(id).success) throw new UsageError("That is not a review id. Use --list to find one.");
   loadEnvFile();
+  startTracing(tracingFromEnv(process.env));
   const model = chooseModel();
   const connection = connect(databaseUrlFromEnv(process.env));
   const screener = new WatchlistScreener();
@@ -86,6 +88,7 @@ async function main() {
     console.log(`\nReview id: ${reviewId}${args.details ? "" : `\nFull record: pnpm review --show ${reviewId} --details`}`);
     if (history.review.status === "awaiting_approval") console.log(`Decide later: pnpm review --decide ${reviewId}`);
   } finally {
+    await flushTraces();
     await screener.close();
     await connection.close();
   }

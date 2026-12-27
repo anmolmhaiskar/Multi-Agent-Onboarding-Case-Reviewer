@@ -4,6 +4,8 @@ import type { ScreeningResult } from "../../screening/name-screener.ts";
 import { checkBuilder, evidence } from "../check-helpers.ts";
 
 const check = checkBuilder("risk");
+/** Expected deposits as a multiple of the yearly income. */
+export const DEPOSIT_LIMITS = { unclear: 1.25, problem: 2 };
 
 export function runRiskChecks({ riskIndicators: flags, financial }: RiskSlice): CheckResult[] {
   const missing = (id: string, what: string, field: string) =>
@@ -21,8 +23,8 @@ export function runRiskChecks({ riskIndicators: flags, financial }: RiskSlice): 
     : check(id, value ? "fail" : "pass", value ? "high" : "low", value ? `The ${what} is present.` : `The ${what} is not present.`, [evidence(field, value, false)], value ? nextStep : null);
 
   const { annualIncome, expectedAnnualDeposits: deposits, sourceOfFunds } = financial;
-  const high = deposits > annualIncome * 2;
-  const raised = deposits > annualIncome * 1.25;
+  const high = deposits > annualIncome * DEPOSIT_LIMITS.problem;
+  const raised = deposits > annualIncome * DEPOSIT_LIMITS.unclear;
   const activity = check("ACTIVITY_VS_INCOME", high ? "fail" : raised ? "borderline" : "pass", high ? "medium" : "low",
     high ? "Expected deposits are more than twice the stated income." : raised ? "Expected deposits are above the stated income." : "Expected deposits fit the stated income.",
     [evidence("financial.expectedAnnualDeposits", deposits), evidence("financial.annualIncome", annualIncome)],

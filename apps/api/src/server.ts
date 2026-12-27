@@ -1,10 +1,12 @@
 import { fileURLToPath } from "node:url";
 import { pino } from "pino";
-import { approvalTtlFromEnv, databaseUrlFromEnv, loadEnvFile, mockDelayFromEnv, modelFromEnv, portFromEnv } from "./config/env.ts";
+import { approvalTtlFromEnv, databaseUrlFromEnv, loadEnvFile, mockDelayFromEnv, modelFromEnv, portFromEnv, tracingFromEnv } from "./config/env.ts";
 import { connect } from "./db/client.ts";
 import { ReviewHub } from "./events/review-hub.ts";
 import { createApp } from "./http/app.ts";
+import { flushTraces, reportError, startTracing } from "./observability/tracing.ts";
 import { WatchlistScreener } from "./screening/name-screener.ts";
+import { Insights } from "./services/insights.ts";
 import { ReviewDispatcher } from "./services/review-dispatcher.ts";
 import { ReviewService } from "./services/review-service.ts";
 
@@ -13,6 +15,7 @@ const EXPIRY_CHECK_MS = 60_000;
 
 loadEnvFile();
 const logger = pino({ name: "onboarding-api" });
+const tracing = startTracing(tracingFromEnv(process.env));
 const model = modelFromEnv(process.env);
 const connection = connect(databaseUrlFromEnv(process.env));
 const screener = new WatchlistScreener();
@@ -20,8 +23,9 @@ const hub = new ReviewHub();
 const service = new ReviewService({ ...connection, model, screener, approvalTtlMs: approvalTtlFromEnv(process.env), onMessage: hub.publish });
 const dispatcher = new ReviewDispatcher(service);
 const { app, endStreams } = createApp({
-  service, dispatcher, hub, logger,
-  info: { modelMode: model.mode },
+  service, dispatcher, hub, screener, logger,
+  insights: new Insights(connection.db),
+  info: { modelMode: model.mode, tracing: tracing !== null },
   mockDelayMs: mockDelayFromEnv(process.env),
   webRoot: fileURLToPath(new URL("../../web/dist", import.meta.url)),
 });
@@ -43,7 +47,7 @@ const server = app.listen(portFromEnv(process.env), "127.0.0.1", (error) => {
     logger.fatal({ reason: error.message }, "could not start");
     process.exit(1);
   }
-  logger.info({ address: server.address(), model: model.mode }, "ready");
+  logger.info({ address: server.address(), model: model.mode, tracing: tracing?.project ?? "off" }, "ready");
 });
 
 let stopping = false;
@@ -55,9 +59,16 @@ async function shutDown(signal: string) {
   server.close();
   await dispatcher.stop(SHUTDOWN_GRACE_MS);
   endStreams();
+  await flushTraces();
   await screener.close();
   await connection.close();
   process.exit(0);
 }
+// After an unexpected exception the state cannot be trusted, so the process records it and ends. The next start cleans up.
+process.on("uncaughtException", (error) => {
+  logger.fatal({ reason: error.message.split("\n")[0] }, "unexpected error");
+  reportError("Unexpected error", error);
+  void flushTraces().finally(() => process.exit(1));
+});
 process.on("SIGINT", shutDown);
 process.on("SIGTERM", shutDown);

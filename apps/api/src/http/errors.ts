@@ -3,6 +3,7 @@ import type { ApiError } from "@onboarding/contracts";
 import type { ErrorRequestHandler, RequestHandler } from "express";
 import type { Logger } from "pino";
 import { ZodError } from "zod";
+import { reportError } from "../observability/tracing.ts";
 import { DecisionError } from "../orchestration/review-runner.ts";
 import { BusyError } from "../services/review-dispatcher.ts";
 import { ConflictError, NotFoundError } from "../services/review-service.ts";
@@ -52,12 +53,14 @@ export const requestLog = (logger: Logger): RequestHandler => (req, res, next) =
   next();
 };
 
-export const errorHandler = (logger: Logger): ErrorRequestHandler => (error: unknown, _req, res, next) => {
+export const errorHandler = (logger: Logger): ErrorRequestHandler => (error: unknown, req, res, next) => {
   if (res.headersSent) return next(error);
   const { status, ...problem } = toProblem(error);
   const requestId = String(res.locals["requestId"]);
   // Only the first line, because database errors can repeat the data that was sent.
   if (status >= 500) logger.error({ requestId, code: problem.code, reason: error instanceof Error ? error.message.split("\n")[0]?.slice(0, 200) : "unknown" }, "request failed");
+  // "Busy" is normal protection. Everything else in this range is a fault worth looking at.
+  if (status >= 500 && problem.code !== "BUSY") reportError("Request failed", error, { request_id: requestId, method: req.method, path: req.path, code: problem.code });
   if (status === 503) res.setHeader("retry-after", "5");
   res.status(status).json({ error: { ...problem, requestId } } satisfies ApiError);
 };

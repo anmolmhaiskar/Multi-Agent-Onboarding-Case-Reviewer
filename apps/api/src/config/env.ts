@@ -27,6 +27,18 @@ export function modelFromEnv(source: NodeJS.ProcessEnv): ModelClient {
   return new OpenAIModel({ apiKey: env.data.OPENAI_API_KEY, fastModel: env.data.OPENAI_FAST_MODEL, strongModel: env.data.OPENAI_STRONG_MODEL });
 }
 
+/** `null` when LangSmith is switched off, which is the default. */
+export function tracingFromEnv(source: NodeJS.ProcessEnv): { apiKey: string; project: string; endpoint?: string | undefined } | null {
+  if (source["LANGSMITH_TRACING"] !== "true") return null;
+  const env = z.object({
+    LANGSMITH_API_KEY: z.string().min(1),
+    LANGSMITH_PROJECT: z.string().min(1).default("onboarding-reviewer"),
+    LANGSMITH_ENDPOINT: z.url({ protocol: /^https?$/ }).optional(),
+  }).safeParse({ ...source, LANGSMITH_PROJECT: source["LANGSMITH_PROJECT"] || undefined, LANGSMITH_ENDPOINT: source["LANGSMITH_ENDPOINT"] || undefined });
+  if (!env.success) throw new Error(`Check your .env file: ${env.error.issues.map((i) => i.path.join(".")).join(", ")}`);
+  return { apiKey: env.data.LANGSMITH_API_KEY, project: env.data.LANGSMITH_PROJECT, endpoint: env.data.LANGSMITH_ENDPOINT };
+}
+
 /** How long the mock waits before answering, so the live screen can be followed by eye. */
 export function mockDelayFromEnv(source: NodeJS.ProcessEnv): number {
   const delay = z.coerce.number().int().min(0).max(10_000).safeParse(source["MOCK_DELAY_MS"] || 250);

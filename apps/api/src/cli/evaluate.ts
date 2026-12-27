@@ -1,8 +1,9 @@
 import { parseArgs } from "node:util";
 import { MemorySaver } from "@langchain/langgraph";
 import { MemoryOutcomeRecorder } from "../actions/record-outcome.ts";
-import { loadEnvFile, modelFromEnv } from "../config/env.ts";
+import { loadEnvFile, modelFromEnv, tracingFromEnv } from "../config/env.ts";
 import { MemoryLog } from "../events/review-log.ts";
+import { flushTraces, startTracing } from "../observability/tracing.ts";
 import { ReviewRunner } from "../orchestration/review-runner.ts";
 import { WatchlistScreener } from "../screening/name-screener.ts";
 import { loadSampleCases } from "../sample-cases.ts";
@@ -20,6 +21,7 @@ const EXPECTED: Record<string, { status: string; decision: string; finding?: str
 const { values } = parseArgs({ options: { runs: { type: "string", default: "1" }, case: { type: "string" } } });
 const runs = Math.min(10, Math.max(1, Number.parseInt(values.runs, 10) || 1));
 loadEnvFile();
+startTracing(tracingFromEnv(process.env));
 const model = modelFromEnv(process.env);
 const screener = new WatchlistScreener();
 
@@ -50,5 +52,6 @@ async function worker() {
 }
 await Promise.all(Array.from({ length: 5 }, worker));
 await screener.close();
+await flushTraces();
 console.log(failures === 0 ? "\nAll reviews matched the expected result." : `\n${failures} did not match.`);
 process.exitCode = failures === 0 ? 0 : 1;

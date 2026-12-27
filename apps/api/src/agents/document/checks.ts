@@ -3,7 +3,7 @@ import type { DocumentSlice } from "../case-slices.ts";
 import { checkBuilder, evidence } from "../check-helpers.ts";
 
 const check = checkBuilder("document");
-const ADDRESS_PROOF_MAX_AGE_DAYS = 92;
+export const ADDRESS_PROOF_MAX_AGE_DAYS = 92;
 const label = (type: DocumentType) => type.replace("_", " ");
 
 export function requiredDocuments(employment: DocumentSlice["employment"]["type"]): DocumentType[] {

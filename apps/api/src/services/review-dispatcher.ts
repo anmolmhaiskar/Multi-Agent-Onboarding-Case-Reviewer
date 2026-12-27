@@ -1,6 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 import pLimit from "p-limit";
 import type { ModelClient } from "../llm/model-client.ts";
+import { reportError } from "../observability/tracing.ts";
 import type { ReviewService } from "./review-service.ts";
 
 export class BusyError extends Error {}
@@ -47,6 +48,7 @@ export class ReviewDispatcher {
   /** For when the result could not be saved, for example because the database was down. */
   settleLater(reviewId: string, reason: unknown): void {
     console.error(`[review ${reviewId}] could not be saved:`, reason instanceof Error ? reason.message.split("\n")[0] : "unknown error");
+    reportError("Review could not be saved", reason, { review_id: reviewId });
     this.#track((async () => {
       for (const delay of this.#retryDelaysMs) {
         await wait(delay, undefined, { signal: this.#stopping.signal });

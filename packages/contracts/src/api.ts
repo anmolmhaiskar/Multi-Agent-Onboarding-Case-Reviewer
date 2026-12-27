@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { AgentNameSchema, type Recommendation } from "./agent.ts";
+import { AgentNameSchema, type AgentErrorCode, type CheckResult, type Recommendation } from "./agent.ts";
 import type { OnboardingCase } from "./case.ts";
-import { AutonomyModeSchema, type AutonomyMode, type HumanDecision, type PolicyOutcome, type ReviewOutcome, type ReviewStatus, type TraceEvent } from "./review.ts";
-import type { StepRecord } from "./step.ts";
+import { AutonomyModeSchema, type AutonomyMode, type HumanDecision, type PolicyOutcome, type PolicyRule, type ReviewOutcome, type ReviewStatus, type TraceEvent } from "./review.ts";
+import type { StepName, StepRecord } from "./step.ts";
 
 export const SimulatedFailureSchema = z.strictObject({ agent: AgentNameSchema, kind: z.enum(["outage", "bad_answer"]) });
 export type SimulatedFailure = z.infer<typeof SimulatedFailureSchema>;
@@ -22,7 +22,9 @@ export interface StartedReview {
 
 export interface CaseListItem {
   case: OnboardingCase;
-  latestReview: { id: string; status: ReviewStatus; outcome: ReviewOutcome | null; createdAt: string } | null;
+  latestReview: { id: string; status: ReviewStatus; outcome: ReviewOutcome | null; createdAt: string; /** What the AI concluded, in one or two sentences. */ rationale: string | null } | null;
+  /** Ids of the documents whose original file can be opened. */
+  originals: readonly string[];
 }
 
 /** One line in the review history of a case. */
@@ -66,6 +68,46 @@ export type StreamMessage = Exclude<ReviewMessage, { kind: "status" }> | { kind:
 
 export interface AppInfo {
   modelMode: "mock" | "openai";
+  /** True when traces are sent to LangSmith. */
+  tracing: boolean;
+}
+
+export interface StepStats {
+  step: StepName;
+  runs: number;
+  failed: number;
+  /** Needed a second try. Includes those that failed in the end. */
+  retried: number;
+  averageMs: number;
+}
+
+export interface Monitoring {
+  reviews: Partial<Record<ReviewStatus, number>>;
+  /** Average time until a result, without waiting for a person. */
+  averageMs: number | null;
+  steps: StepStats[];
+  /** Newest first. `message` is set only for faults that did not come from an agent. */
+  failures: { reviewId: string; caseId: string; customer: string; step: StepName | null; code: AgentErrorCode | null; message: string | null; at: string }[];
+  graph: { nodes: string[]; edges: { from: string; to: string; conditional: boolean }[] };
+}
+
+export interface ScreeningRow {
+  caseId: string;
+  customer: string;
+  nationality: string;
+  indicators: OnboardingCase["riskIndicators"];
+  watchlist: { status: CheckResult["status"]; summary: string; reviewId: string; at: string } | null;
+}
+export const NameCheckSchema = z.strictObject({ name: z.string().trim().min(2).max(100) });
+export type NameCheck = { status: "clear" } | { status: "match"; name: string; score: number } | { status: "unavailable" };
+
+export interface RuleBook {
+  approval: { rule: PolicyRule; title: string; text: string; /** Number of reviews in which it asked for a person. */ used: number }[];
+  checks: { group: "Documents" | "Identity" | "Risk"; title: string; text: string }[];
+}
+
+export interface TraceLink {
+  url: string | null;
 }
 
 export interface ApiError {

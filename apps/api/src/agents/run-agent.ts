@@ -1,7 +1,8 @@
 import type { AgentErrorCode, AgentError, AgentMeta, AgentName, Attempt, StepName, StepRecord, TraceEvent } from "@onboarding/contracts";
 import type { ZodError, ZodType } from "zod";
 import type { ReviewLog } from "../events/review-log.ts";
-import { ModelCallError, type ModelClient, type ModelResponse } from "../llm/model-client.ts";
+import { ModelCallError, type ModelClient, type ModelRequest, type ModelResponse } from "../llm/model-client.ts";
+import { traced } from "../observability/tracing.ts";
 import { EXECUTION_LIMITS, nextStep } from "../orchestration/policy/execution.ts";
 
 /** What an agent is: a goal (prompt), a typed input, a typed output and rules its answer must satisfy. */
@@ -54,10 +55,20 @@ function contractProblems(error: ZodError): string[] {
   });
 }
 
+const rejection = (problems: readonly string[]) => new ModelCallError("invalid_output", `The answer was rejected: ${problems.join(" ")}`);
+
 const MAX_REJECTED_ANSWER = 4_000;
 
 /** Runs any agent under the global execution policy. An agent failure is a typed result, never an exception. */
-export async function runAgent<Input, Output>(agent: AgentDefinition<Input, Output>, input: Input, ctx: RunContext): Promise<AgentRun<Output>> {
+export function runAgent<Input, Output>(agent: AgentDefinition<Input, Output>, input: Input, ctx: RunContext): Promise<AgentRun<Output>> {
+  return traced(
+    { name: agent.label, inputs: { input }, metadata: { review_id: ctx.reviewId, agent: agent.name, step: agent.step, prompt_version: agent.promptVersion }, tags: ["agent"] },
+    () => runAttempts(agent, input, ctx),
+    (run) => (run.ok ? null : new ModelCallError(run.error.code, `${run.error.code}: ${run.error.message}`)),
+  );
+}
+
+async function runAttempts<Input, Output>(agent: AgentDefinition<Input, Output>, input: Input, ctx: RunContext): Promise<AgentRun<Output>> {
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   const meta: AgentMeta = { model: "none", promptVersion: agent.promptVersion, attempts: 0, inputTokens: 0, outputTokens: 0, durationMs: 0 };
@@ -86,27 +97,33 @@ export async function runAgent<Input, Output>(agent: AgentDefinition<Input, Outp
     try {
       const timeLeft = EXECUTION_LIMITS.agentRunMs - elapsed();
       const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(Math.max(1, Math.min(EXECUTION_LIMITS.modelCallMs, timeLeft)))]);
-      const response: ModelResponse = await abortable(
-        ctx.model.generate({
-          agent: agent.name, schemaName: agent.schemaName, schema: agent.schema, system: agent.system,
-          user: agent.render(input), input, tier: agent.tier, useFallback, repair, signal,
-        }),
-        signal,
+      const user = agent.render(input);
+      const request: Pick<ModelRequest, "useFallback" | "repair"> = { useFallback, repair };
+      const answer: ModelResponse & { accepted: { output: Output } | null; problems: string[] } = await traced(
+        { name: `Attempt ${meta.attempts}`, inputs: { system: agent.system, user, ...request }, metadata: { review_id: ctx.reviewId, agent: agent.name, attempt: meta.attempts } },
+        async () => {
+          const response: ModelResponse = await abortable(
+            ctx.model.generate({ agent: agent.name, schemaName: agent.schemaName, schema: agent.schema, system: agent.system, user, input, tier: agent.tier, ...request, signal }),
+            signal,
+          );
+          const parsed = agent.schema.safeParse(response.output);
+          const problems = parsed.success ? agent.problems(parsed.data, input) : contractProblems(parsed.error);
+          return { ...response, accepted: parsed.success && problems.length === 0 ? { output: parsed.data } : null, problems };
+        },
+        ({ problems }) => (problems.length > 0 ? rejection(problems) : null),
       );
-      meta.model = response.model;
-      usage.model = response.model;
-      usage.inputTokens = response.inputTokens;
-      usage.outputTokens = response.outputTokens;
-      meta.inputTokens += response.inputTokens;
-      meta.outputTokens += response.outputTokens;
+      meta.model = answer.model;
+      usage.model = answer.model;
+      usage.inputTokens = answer.inputTokens;
+      usage.outputTokens = answer.outputTokens;
+      meta.inputTokens += answer.inputTokens;
+      meta.outputTokens += answer.outputTokens;
 
-      const parsed = agent.schema.safeParse(response.output);
-      const problems = parsed.success ? agent.problems(parsed.data, input) : contractProblems(parsed.error);
-      if (parsed.success && problems.length === 0) {
-        accepted = { output: parsed.data };
+      if (answer.accepted) {
+        accepted = answer.accepted;
       } else {
-        rejected = { previousOutput: JSON.stringify(response.output) ?? "", problems };
-        failure = new ModelCallError("invalid_output", `The answer was rejected: ${problems.join(" ")}`);
+        rejected = { previousOutput: JSON.stringify(answer.output) ?? "", problems: answer.problems };
+        failure = rejection(answer.problems);
       }
     } catch (error) {
       failure = ctx.signal.aborted

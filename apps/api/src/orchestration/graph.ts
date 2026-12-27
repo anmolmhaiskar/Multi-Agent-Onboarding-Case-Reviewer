@@ -3,7 +3,7 @@ import { createNodes, type ReviewDeps } from "./nodes.ts";
 import { ReviewState } from "./state.ts";
 
 /** Supervisor architecture. Specialists always report back to the supervisor, never to each other. */
-export function buildReviewGraph(deps: ReviewDeps, checkpointer: BaseCheckpointSaver) {
+export function buildReviewGraph(deps: ReviewDeps, checkpointer?: BaseCheckpointSaver) {
   const nodes = createNodes(deps);
   return new StateGraph(ReviewState)
     .addNode("initialize", nodes.initialize)
@@ -24,5 +24,5 @@ export function buildReviewGraph(deps: ReviewDeps, checkpointer: BaseCheckpointS
     .addEdge("human_approval", "finalize")
     .addEdge("finalize", END)
     .addEdge("fail_review", END)
-    .compile({ checkpointer });
+    .compile(checkpointer ? { checkpointer } : {});
 }

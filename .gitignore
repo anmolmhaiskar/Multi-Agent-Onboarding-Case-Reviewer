@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+.langgraph_api/
 .env
 *.sqlite*
 .DS_Store
