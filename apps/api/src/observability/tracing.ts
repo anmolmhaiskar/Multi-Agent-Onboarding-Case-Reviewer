@@ -13,6 +13,7 @@ export interface Tracing {
 }
 
 const FLUSH_MS = 3_000;
+const LINK_MS = 5_000;
 let active: Tracing | null = null;
 
 export function startTracing(settings: { apiKey: string; project: string; endpoint?: string | undefined } | null): Tracing | null {
@@ -26,10 +27,18 @@ export function startTracing(settings: { apiKey: string; project: string; endpoi
 /** Sends what is still waiting. LangSmith being slow or down must never hold up the application. */
 export async function flushTraces(): Promise<void> {
   if (!active) return;
+  await within(FLUSH_MS, active.client.flush());
+}
+
+/** `null` when the work fails or takes too long. The LangSmith client can keep trying for half a minute. */
+async function within<T>(ms: number, work: Promise<T>): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<void>((resolve) => { timer = setTimeout(resolve, FLUSH_MS); });
-  await Promise.race([active.client.flush().catch(() => {}), limit]);
-  clearTimeout(timer);
+  const limit = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); });
+  try {
+    return await Promise.race([work.catch(() => null), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface TraceSpec {
@@ -89,13 +98,9 @@ export function reportError(name: string, error: unknown, metadata: Record<strin
 export async function traceUrl(traceId?: string): Promise<string | null> {
   if (!active) return null;
   const { client, project } = active;
-  try {
-    if (!traceId) return await client.getProjectUrl({ projectName: project });
-    const { id } = await client.readProject({ projectName: project });
-    return (await client.runs.getURL(traceId, { project_id: id, trace_id: traceId })).url ?? null;
-  } catch {
-    return null;
-  }
+  if (!traceId) return within(LINK_MS, client.getProjectUrl({ projectName: project }));
+  return within(LINK_MS, client.readProject({ projectName: project })
+    .then(({ id }) => client.runs.getURL(traceId, { project_id: id, trace_id: traceId })).then(({ url }) => url ?? null));
 }
 
 const asRecord = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? { ...value } : { result: value });
