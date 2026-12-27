@@ -7,13 +7,19 @@
   },
   "packageManager": "pnpm@10.33.0",
   "scripts": {
+    "dev": "pnpm db:up && concurrently -k -n api,web -c blue,magenta \"pnpm --silent --filter @onboarding/api dev\" \"pnpm --silent --filter @onboarding/web dev\"",
+    "build": "pnpm --filter @onboarding/web build",
+    "start": "pnpm --silent --filter @onboarding/api start",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @onboarding/api test",
+    "test": "pnpm --filter @onboarding/api --filter @onboarding/web test",
     "review": "pnpm --silent --filter @onboarding/api review",
     "evaluate": "pnpm --silent --filter @onboarding/api evaluate",
     "test:db": "pnpm --filter @onboarding/api test:db",
     "db:up": "docker compose up -d --wait",
     "db:setup": "pnpm db:up && pnpm --silent --filter @onboarding/api db:setup",
     "db:down": "docker compose down"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
   }
 }
