@@ -12,6 +12,7 @@ export interface RecommendationInput {
 
 export const recommendationAgent: AgentDefinition<RecommendationInput, Recommendation> = {
   name: "recommendation",
+  step: "recommendation",
   label: "Recommendation Agent",
   promptVersion: RECOMMENDATION_PROMPT_VERSION,
   tier: "strong",

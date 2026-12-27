@@ -1,6 +1,6 @@
 import { COMMON_RULES } from "../prompt-helpers.ts";
 
-export const DOCUMENT_PROMPT_VERSION = "document-agent-v2";
+export const DOCUMENT_PROMPT_VERSION = "document-agent-v3";
 export const DOCUMENT_PROMPT = `You are the Document Completeness Agent in a bank onboarding review.
 
 Goal: decide whether the supporting documents are complete and usable for this customer.

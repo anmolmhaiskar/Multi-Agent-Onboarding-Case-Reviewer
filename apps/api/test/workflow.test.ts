@@ -1,4 +1,4 @@
-import { SPECIALISTS, type DocumentAssessment, type Recommendation } from "@onboarding/contracts";
+import { SPECIALISTS, STEP_NAMES, type DocumentAssessment, type Recommendation } from "@onboarding/contracts";
 import { describe, expect, it } from "vitest";
 import { MemorySaver } from "@langchain/langgraph";
 import { ModelCallError, type ModelClient } from "../src/llm/model-client.ts";
@@ -7,6 +7,10 @@ import { ReviewRunner } from "../src/orchestration/review-runner.ts";
 import { APPROVAL, EXCEPTION, sample, setup } from "./helpers.ts";
 
 const approveAnyway = (_r: unknown, answer: unknown): Recommendation => ({ ...(answer as Recommendation), decision: "approve", supportingFindingIds: [] });
+
+const citing = (checkIds: string[], fields: string[]): DocumentAssessment => ({
+  summary: "x", uncertainties: [], nextSteps: [], judgements: [{ code: "DOCUMENT_UNCLEAR", severity: "low", explanation: "x", checkIds, fields }],
+});
 
 describe("supervisor workflow", () => {
   it("runs three specialists in parallel, then the supervisor once more, then the recommendation", async () => {
@@ -93,22 +97,18 @@ describe("supervisor workflow", () => {
 });
 
 describe("agent output", () => {
-  const citing = (checkIds: string[], fields: string[]): DocumentAssessment => ({
-    summary: "x", uncertainties: [], nextSteps: [], judgements: [{ code: "DOCUMENT_UNCLEAR", severity: "low", explanation: "x", checkIds, fields }],
-  });
-
   it.each([
     ["malformed output", { nonsense: true }],
     ["an invented check id", citing(["MADE_UP"], [])],
     ["an invented field", citing([], ["documents.DOC-9.notes"])],
     ["no citation", citing([], [])],
   ])("gets one repair with the reason, then recovers: %s", async (_name, bad) => {
-    const { model, runner, trace } = setup({ scripts: { document: (r, answer) => (r.repair ? answer : bad) } });
+    const { model, runner, log } = setup({ scripts: { document: (r, answer) => (r.repair ? answer : bad) } });
     const { status, state } = await runner.start("r", sample("clean"), EXCEPTION);
     expect(status).toBe("completed");
     expect(state.documentReport?.meta.attempts).toBe(2);
     expect(model.requests.filter((r) => r.agent === "document")[1]?.repair?.problems.length).toBeGreaterThan(0);
-    expect(trace.events.some((e) => e.type === "agent_retry" && e.actor === "document")).toBe(true);
+    expect(log.events.some((e) => e.type === "agent_retry" && e.actor === "document")).toBe(true);
   });
 
   it("becomes a typed failure when the repair is also invalid", async () => {
@@ -158,6 +158,51 @@ describe("agent output", () => {
   });
 });
 
+describe("step records", () => {
+  it("keep the output of every step, in state and in the log", async () => {
+    const { runner, log } = setup();
+    const { state } = await runner.start("r", sample("clean"), EXCEPTION);
+    expect(state.steps?.map((s) => s.step).toSorted()).toEqual([...STEP_NAMES].toSorted());
+    expect(state.steps?.every((s) => s.status === "completed" && s.output !== null)).toBe(true);
+    expect(log.steps.map((s) => s.step).toSorted()).toEqual([...STEP_NAMES].toSorted());
+  });
+
+  it("keep each rejected answer with the reason, even when the step fails", async () => {
+    const { runner } = setup({ scripts: { document: () => citing(["MADE_UP"], []) } });
+    const { state } = await runner.start("r", sample("clean"), EXCEPTION);
+    const step = state.steps?.find((s) => s.step === "document");
+    expect(step).toMatchObject({ status: "failed", output: null, error: { code: "invalid_output" } });
+    expect(step?.attempts.map((a) => [a.attempt, a.result])).toEqual([[1, "rejected"], [2, "rejected"]]);
+    expect(step?.attempts[0]?.reasons[0]).toContain('unknown check id "MADE_UP"');
+    expect(step?.attempts[0]?.rejectedAnswer).toContain("MADE_UP");
+  });
+
+  it("explain a broken answer in plain words", async () => {
+    const { runner } = setup({ scripts: { document: () => ({ summary: "x", judgements: "none", uncertainties: [] }) } });
+    const { state } = await runner.start("r", sample("clean"), EXCEPTION);
+    expect(state.steps?.find((s) => s.step === "document")?.attempts[0]?.reasons).toEqual([
+      'The field "judgements" is not valid: Invalid input: expected array, received string.',
+      'The required field "nextSteps" is missing.',
+    ]);
+  });
+
+  it("stop the review when history cannot be written", async () => {
+    const { model, outcomes, log } = setup();
+    log.step = async () => { throw new Error("database down"); };
+    const runner = new ReviewRunner({ model, log, outcomes, checkpointer: new MemorySaver() });
+    expect((await runner.start("r", sample("clean"), EXCEPTION)).outcome).toMatchObject({ status: "failed", exitReason: "system_error" });
+    expect(outcomes.recorded.size).toBe(0);
+  });
+
+  it("list repeated evidence once", async () => {
+    const { runner } = setup({ scripts: { risk: (_r, a) => ({ ...(a as object), judgements: [{ code: "FUNDS_NOT_EXPLAINED", severity: "high", explanation: "x", checkIds: ["ACTIVITY_VS_INCOME", "POLITICALLY_EXPOSED"], fields: ["financial.annualIncome", "riskIndicators.politicallyExposed"] }] }) } });
+    const report = (await runner.start("r", sample("risk"), EXCEPTION)).state.riskReport;
+    const evidence = report?.status === "failed" ? [] : report?.findings.find((f) => f.code === "FUNDS_NOT_EXPLAINED")?.evidence;
+    expect(evidence?.map((e) => e.field)).toEqual(["financial.expectedAnnualDeposits", "financial.annualIncome", "riskIndicators.politicallyExposed"]);
+    expect(evidence?.at(-1)?.expected).toBe("false");
+  });
+});
+
 describe("limits", () => {
   it("stays within the call limit when every agent needs its second attempt", async () => {
     const { runner, model } = setup({ scripts: Object.fromEntries(["supervisor", ...SPECIALISTS, "recommendation"].map((a) => [a, (r: { repair: unknown }, answer: unknown) => (r.repair ? answer : {})])) });
@@ -167,8 +212,8 @@ describe("limits", () => {
 
   it("ends a review that runs out of time, even if a model ignores cancellation", async () => {
     const hang: ModelClient = { mode: "mock", generate: () => new Promise(() => {}) };
-    const { trace, outcomes } = setup();
-    const runner = new ReviewRunner({ model: hang, trace, outcomes, checkpointer: new MemorySaver(), reviewMs: 40 });
+    const { log, outcomes } = setup();
+    const runner = new ReviewRunner({ model: hang, log, outcomes, checkpointer: new MemorySaver(), reviewMs: 40 });
     expect((await runner.start("r", sample("clean"), EXCEPTION)).outcome).toMatchObject({ status: "failed", exitReason: "time_limit" });
   });
 });
@@ -198,12 +243,12 @@ describe("autonomy and approval", () => {
   });
 
   it("reports a system fault, not success, when the outcome cannot be recorded", async () => {
-    const { model, trace } = setup();
-    const outcomes = { record: () => { throw new Error("disk full"); } };
-    const runner = new ReviewRunner({ model, trace, outcomes, checkpointer: new MemorySaver() });
+    const { model, log } = setup();
+    const outcomes = { record: async () => { throw new Error("disk full"); } };
+    const runner = new ReviewRunner({ model, log, outcomes, checkpointer: new MemorySaver() });
     const { outcome } = await runner.start("r", sample("clean"), EXCEPTION);
     expect(outcome).toMatchObject({ status: "failed", exitReason: "system_error", finalDecision: null });
-    expect(trace.events.at(-1)?.type).toBe("review_failed");
+    expect(log.events.at(-1)?.type).toBe("review_failed");
   });
 
   it("resumes after a restart without running any agent again, and acts once", async () => {

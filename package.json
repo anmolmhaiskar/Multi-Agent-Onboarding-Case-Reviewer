@@ -2,12 +2,18 @@
   "name": "onboarding-case-reviewer",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @onboarding/api test",
     "review": "pnpm --silent --filter @onboarding/api review",
-    "evaluate": "pnpm --silent --filter @onboarding/api evaluate"
+    "evaluate": "pnpm --silent --filter @onboarding/api evaluate",
+    "test:db": "pnpm --filter @onboarding/api test:db",
+    "db:up": "docker compose up -d --wait",
+    "db:setup": "pnpm db:up && pnpm --silent --filter @onboarding/api db:setup",
+    "db:down": "docker compose down"
   }
 }

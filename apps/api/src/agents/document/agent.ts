@@ -6,6 +6,7 @@ import { DOCUMENT_PROMPT, DOCUMENT_PROMPT_VERSION } from "./prompt.ts";
 
 export const documentAgent: AgentDefinition<SpecialistInput<DocumentSlice>, DocumentAssessment> = {
   name: "document",
+  step: "document",
   label: "Document Agent",
   promptVersion: DOCUMENT_PROMPT_VERSION,
   tier: "fast",

@@ -5,12 +5,12 @@ import type { AuthorisedOutcome } from "../orchestration/policy/decision.ts";
  * never a recommendation. Calls for the same review must have no further effect.
  */
 export interface OutcomeRecorder {
-  record(reviewId: string, outcome: AuthorisedOutcome): void;
+  record(reviewId: string, outcome: AuthorisedOutcome): Promise<void>;
 }
 
 export class MemoryOutcomeRecorder implements OutcomeRecorder {
   readonly recorded = new Map<string, AuthorisedOutcome>();
-  record(reviewId: string, outcome: AuthorisedOutcome): void {
+  async record(reviewId: string, outcome: AuthorisedOutcome): Promise<void> {
     if (!this.recorded.has(reviewId)) this.recorded.set(reviewId, outcome);
   }
 }

@@ -1,12 +1,13 @@
-import type { AgentError, AgentErrorCode, AgentMeta, AgentName, TraceEvent } from "@onboarding/contracts";
-import { z, type ZodType } from "zod";
-import type { TraceWriter } from "../events/trace.ts";
+import type { AgentErrorCode, AgentError, AgentMeta, AgentName, Attempt, StepName, StepRecord, TraceEvent } from "@onboarding/contracts";
+import type { ZodError, ZodType } from "zod";
+import type { ReviewLog } from "../events/review-log.ts";
 import { ModelCallError, type ModelClient, type ModelResponse } from "../llm/model-client.ts";
 import { EXECUTION_LIMITS, nextStep } from "../orchestration/policy/execution.ts";
 
 /** What an agent is: a goal (prompt), a typed input, a typed output and rules its answer must satisfy. */
 export interface AgentDefinition<Input, Output> {
   readonly name: AgentName;
+  readonly step: StepName;
   readonly label: string;
   readonly promptVersion: string;
   readonly tier: "fast" | "strong";
@@ -21,15 +22,17 @@ export interface AgentDefinition<Input, Output> {
 export interface RunContext {
   reviewId: string;
   model: ModelClient;
-  trace: TraceWriter;
+  log: ReviewLog;
   /** Aborts when the whole review runs out of time. */
   signal: AbortSignal;
 }
 
-export type AgentRun<Output> = { ok: true; output: Output; meta: AgentMeta } | { ok: false; error: AgentError; meta: AgentMeta };
+export type AgentRun<Output> =
+  | { ok: true; output: Output; meta: AgentMeta; record: StepRecord }
+  | { ok: false; error: AgentError; meta: AgentMeta; record: StepRecord };
 
-export function traceEvent(ctx: Pick<RunContext, "reviewId" | "trace">, type: TraceEvent["type"], actor: TraceEvent["actor"], message: string, durationMs: number | null = null) {
-  ctx.trace.record({ reviewId: ctx.reviewId, at: new Date().toISOString(), type, actor, message, durationMs });
+export async function traceEvent(ctx: Pick<RunContext, "reviewId" | "log">, type: TraceEvent["type"], actor: TraceEvent["actor"], message: string, durationMs: number | null = null): Promise<void> {
+  await ctx.log.event({ reviewId: ctx.reviewId, at: new Date().toISOString(), type, actor, message, durationMs });
 }
 
 const REASON: Record<AgentErrorCode, string> = {
@@ -43,20 +46,43 @@ const REASON: Record<AgentErrorCode, string> = {
   internal: "hit an unexpected problem",
 };
 
-/** Runs any agent under the global execution policy. Never throws: a failure is a typed result. */
+/** Sent to the model for its repair and shown to reviewers, so it must make sense to both. */
+function contractProblems(error: ZodError): string[] {
+  return error.issues.slice(0, 10).map((issue) => {
+    const field = issue.path.join(".") || "answer";
+    return issue.code === "invalid_type" && issue.message.endsWith("received undefined") ? `The required field "${field}" is missing.` : `The field "${field}" is not valid: ${issue.message}.`;
+  });
+}
+
+const MAX_REJECTED_ANSWER = 4_000;
+
+/** Runs any agent under the global execution policy. An agent failure is a typed result, never an exception. */
 export async function runAgent<Input, Output>(agent: AgentDefinition<Input, Output>, input: Input, ctx: RunContext): Promise<AgentRun<Output>> {
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   const meta: AgentMeta = { model: "none", promptVersion: agent.promptVersion, attempts: 0, inputTokens: 0, outputTokens: 0, durationMs: 0 };
+  const startedAt = new Date().toISOString();
+  const attempts: Attempt[] = [];
   let useFallback = false;
   let repair: { previousOutput: string; problems: readonly string[] } | null = null;
 
-  traceEvent(ctx, "agent_started", agent.name, `${agent.label} started.`);
+  const saveStep = async (result: Pick<StepRecord, "status" | "output" | "error">): Promise<StepRecord> => {
+    const record: StepRecord = { step: agent.step, promptVersion: agent.promptVersion, startedAt, durationMs: meta.durationMs, attempts, ...result };
+    await ctx.log.step(ctx.reviewId, record);
+    return record;
+  };
+
+  await traceEvent(ctx, "agent_started", agent.name, `${agent.label} started.`);
 
   for (;;) {
     meta.attempts += 1;
-    let failure: ModelCallError;
+    const attemptStarted = performance.now();
+    const usage = { model: null as string | null, inputTokens: 0, outputTokens: 0 };
+    const logAttempt = (rest: Pick<Attempt, "result" | "errorCode" | "reasons" | "rejectedAnswer">) =>
+      attempts.push({ attempt: meta.attempts, ...usage, ...rest, durationMs: Math.round(performance.now() - attemptStarted) });
+    let failure: ModelCallError | null = null;
     let rejected: { previousOutput: string; problems: string[] } | null = null;
+    let accepted: { output: Output } | null = null;
     try {
       const timeLeft = EXECUTION_LIMITS.agentRunMs - elapsed();
       const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(Math.max(1, Math.min(EXECUTION_LIMITS.modelCallMs, timeLeft)))]);
@@ -68,23 +94,38 @@ export async function runAgent<Input, Output>(agent: AgentDefinition<Input, Outp
         signal,
       );
       meta.model = response.model;
+      usage.model = response.model;
+      usage.inputTokens = response.inputTokens;
+      usage.outputTokens = response.outputTokens;
       meta.inputTokens += response.inputTokens;
       meta.outputTokens += response.outputTokens;
 
       const parsed = agent.schema.safeParse(response.output);
-      const problems = parsed.success ? agent.problems(parsed.data, input) : z.prettifyError(parsed.error).split("\n").slice(0, 10);
+      const problems = parsed.success ? agent.problems(parsed.data, input) : contractProblems(parsed.error);
       if (parsed.success && problems.length === 0) {
-        meta.durationMs = elapsed();
-        traceEvent(ctx, "agent_completed", agent.name, `${agent.label} finished.`, meta.durationMs);
-        return { ok: true, output: parsed.data, meta };
+        accepted = { output: parsed.data };
+      } else {
+        rejected = { previousOutput: JSON.stringify(response.output) ?? "", problems };
+        failure = new ModelCallError("invalid_output", `The answer was rejected: ${problems.join(" ")}`);
       }
-      rejected = { previousOutput: JSON.stringify(response.output) ?? "", problems };
-      failure = new ModelCallError("invalid_output", `The answer was rejected: ${problems.join(" ")}`);
     } catch (error) {
       failure = ctx.signal.aborted
         ? new ModelCallError("time_limit", "The review reached its time limit.")
         : error instanceof ModelCallError ? error : new ModelCallError("internal", "The agent hit an unexpected problem.");
     }
+
+    if (accepted) {
+      logAttempt({ result: "accepted", errorCode: null, reasons: [], rejectedAnswer: null });
+      meta.durationMs = elapsed();
+      const record = await saveStep({ status: "completed", output: accepted.output, error: null });
+      await traceEvent(ctx, "agent_completed", agent.name, `${agent.label} finished.`, meta.durationMs);
+      return { ok: true, output: accepted.output, meta, record };
+    }
+    failure ??= new ModelCallError("internal", "The agent hit an unexpected problem.");
+    logAttempt({
+      result: rejected ? "rejected" : "error", errorCode: failure.code, reasons: rejected?.problems ?? [failure.message],
+      rejectedAnswer: rejected?.previousOutput.slice(0, MAX_REJECTED_ANSWER) ?? null,
+    });
 
     const step = nextStep({
       error: failure.code, attempt: meta.attempts, remainingMs: EXECUTION_LIMITS.agentRunMs - elapsed(),
@@ -92,11 +133,13 @@ export async function runAgent<Input, Output>(agent: AgentDefinition<Input, Outp
     });
     if (step.action === "stop") {
       meta.durationMs = elapsed();
-      traceEvent(ctx, "agent_failed", agent.name, `${agent.label} ${REASON[failure.code]} and stopped after ${meta.attempts} attempt${meta.attempts === 1 ? "" : "s"}.`, meta.durationMs);
-      return { ok: false, error: { code: failure.code, message: failure.message }, meta };
+      const error: AgentError = { code: failure.code, message: failure.message };
+      const record = await saveStep({ status: "failed", output: null, error });
+      await traceEvent(ctx, "agent_failed", agent.name, `${agent.label} ${REASON[failure.code]} and stopped after ${meta.attempts} attempt${meta.attempts === 1 ? "" : "s"}.`, meta.durationMs);
+      return { ok: false, error, meta, record };
     }
     const how = step.action === "repair" ? "Asking it to correct the answer" : "Trying the backup model";
-    traceEvent(ctx, "agent_retry", agent.name, `${agent.label} ${REASON[failure.code]}. ${how} (attempt ${meta.attempts + 1} of ${EXECUTION_LIMITS.attemptsPerRun}).`);
+    await traceEvent(ctx, "agent_retry", agent.name, `${agent.label} ${REASON[failure.code]}. ${how} (attempt ${meta.attempts + 1} of ${EXECUTION_LIMITS.attemptsPerRun}).`);
     if (step.action === "repair") {
       repair = rejected ?? { previousOutput: "", problems: [failure.message] };
     } else {

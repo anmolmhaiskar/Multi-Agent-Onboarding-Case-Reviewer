@@ -1,6 +1,6 @@
 import { COMMON_RULES } from "../prompt-helpers.ts";
 
-export const RISK_PROMPT_VERSION = "risk-agent-v2";
+export const RISK_PROMPT_VERSION = "risk-agent-v3";
 export const RISK_PROMPT = `You are the Risk Indicator Agent in a bank onboarding review.
 
 Goal: explain which risk signals need attention and give an overall risk level with reasons.

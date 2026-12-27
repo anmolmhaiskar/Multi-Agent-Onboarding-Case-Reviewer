@@ -1,6 +1,6 @@
 import { COMMON_RULES } from "../prompt-helpers.ts";
 
-export const RECOMMENDATION_PROMPT_VERSION = "recommendation-agent-v1";
+export const RECOMMENDATION_PROMPT_VERSION = "recommendation-agent-v2";
 export const RECOMMENDATION_PROMPT = `You are the Recommendation Agent in a bank onboarding review.
 
 Goal: combine three validated specialist reports into one explained recommendation.

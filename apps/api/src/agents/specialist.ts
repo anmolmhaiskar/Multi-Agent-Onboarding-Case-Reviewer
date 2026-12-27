@@ -1,5 +1,5 @@
 import {
-  type AgentError, type AgentMeta, type CheckResult, type Finding, type SpecialistAssessment, type SpecialistName, type SpecialistTask,
+  type AgentError, type AgentMeta, type CheckResult, type Evidence, type Finding, type SpecialistAssessment, type SpecialistName, type SpecialistTask,
 } from "@onboarding/contracts";
 import { assessmentProblems } from "../orchestration/policy/handoff.ts";
 import { SEVERITY_RANK } from "../orchestration/policy/decision.ts";
@@ -29,7 +29,7 @@ export function buildReport<A extends SpecialistName>(agent: A, input: Specialis
 
   const fromJudgement: Finding[] = assessment.judgements.map((j, i) => ({
     id: `${agent}/${j.code}#${i + 1}`, agent, origin: "judgement", code: j.code, severity: j.severity, description: j.explanation, checkIds: j.checkIds,
-    evidence: [...j.checkIds.flatMap((id) => byId.get(id)?.evidence ?? []), ...j.fields.map((field) => ({ field, observed: facts.get(field) ?? null, expected: null }))],
+    evidence: uniqueByField([...j.checkIds.flatMap((id) => byId.get(id)?.evidence ?? []), ...j.fields.map((field) => ({ field, observed: facts.get(field) ?? null, expected: null }))]),
   }));
 
   const findings = [...fromChecks, ...fromJudgement];
@@ -44,6 +44,13 @@ export function buildReport<A extends SpecialistName>(agent: A, input: Specialis
     nextSteps: [...new Set([...input.checks.flatMap((c) => c.nextStep ?? []), ...assessment.nextSteps])],
     meta,
   };
+}
+
+/** A field cited both directly and through a check appears once. The first entry wins, as it has the expected value. */
+function uniqueByField(items: Evidence[]): Evidence[] {
+  const seen = new Map<string, Evidence>();
+  for (const item of items) if (!seen.has(item.field)) seen.set(item.field, item);
+  return [...seen.values()];
 }
 
 export const failedReport = <A extends SpecialistName>(agent: A, checks: CheckResult[], error: AgentError, meta: AgentMeta) =>

@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { MemorySaver } from "@langchain/langgraph";
 import { MemoryOutcomeRecorder } from "../actions/record-outcome.ts";
 import { loadEnvFile, modelFromEnv } from "../config/env.ts";
-import { MemoryTrace } from "../events/trace.ts";
+import { MemoryLog } from "../events/review-log.ts";
 import { ReviewRunner } from "../orchestration/review-runner.ts";
 import { loadSampleCases } from "../sample-cases.ts";
 
@@ -30,7 +30,7 @@ async function worker() {
   for (let next = queue.shift(); next; next = queue.shift()) {
     const { c, run } = next;
     const started = performance.now();
-    const runner = new ReviewRunner({ model, trace: new MemoryTrace(), outcomes: new MemoryOutcomeRecorder(), checkpointer: new MemorySaver() });
+    const runner = new ReviewRunner({ model, log: new MemoryLog(), outcomes: new MemoryOutcomeRecorder(), checkpointer: new MemorySaver() });
     const { status, outcome, state } = await runner.start(`${c.id}-${run}`, c, "human_review_on_exception");
     const reports = [state.documentReport, state.identityReport, state.riskReport].filter((r) => r !== undefined);
     const codes = reports.flatMap((r) => (r.status === "failed" ? [] : r.findings.map((f) => f.code)));

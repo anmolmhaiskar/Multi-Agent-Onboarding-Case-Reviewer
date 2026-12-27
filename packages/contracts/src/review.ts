@@ -51,7 +51,7 @@ export const TraceEventSchema = z.strictObject({
   at: z.iso.datetime(),
   type: z.enum([
     "review_started", "checks_completed", "delegated", "agent_started", "agent_retry", "agent_completed",
-    "agent_failed", "policy_evaluated", "approval_requested", "approval_received", "review_completed", "review_failed",
+    "agent_failed", "policy_evaluated", "approval_requested", "approval_received", "review_completed", "review_failed", "review_expired",
   ]),
   actor: z.union([AgentNameSchema, z.enum(["workflow", "policy", "human"])]),
   /** Plain language, readable by someone non-technical. */
@@ -59,3 +59,6 @@ export const TraceEventSchema = z.strictObject({
   durationMs: z.number().int().nonnegative().nullable(),
 });
 export type TraceEvent = z.infer<typeof TraceEventSchema>;
+
+export const REVIEW_STATUSES = ["queued", "running", "awaiting_approval", "completed", "expired", "failed"] as const;
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number];

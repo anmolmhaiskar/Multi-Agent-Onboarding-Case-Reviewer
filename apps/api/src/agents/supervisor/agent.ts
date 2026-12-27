@@ -33,6 +33,7 @@ const shared = { name: "supervisor", promptVersion: SUPERVISOR_PROMPT_VERSION, t
 
 export const supervisorDelegates: AgentDefinition<DelegateInput, DelegateSpecialists> = {
   ...shared,
+  step: "supervisor_briefing",
   label: "Supervisor (briefing the team)",
   system: DELEGATE_PROMPT,
   schemaName: "delegate_specialists",
@@ -44,6 +45,7 @@ export const supervisorDelegates: AgentDefinition<DelegateInput, DelegateSpecial
 
 export const supervisorReviews: AgentDefinition<ValidatedReports, ReviewReports> = {
   ...shared,
+  step: "supervisor_review",
   label: "Supervisor (reviewing the reports)",
   system: REVIEW_PROMPT,
   schemaName: "review_reports",

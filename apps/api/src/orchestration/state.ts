@@ -1,6 +1,6 @@
 import type {
   AutonomyMode, CheckResult, DocumentReport, HumanDecision, IdentityReport, OnboardingCase, PolicyOutcome,
-  Recommendation, ReviewOutcome, RiskReport, SupervisorDecision, WorkflowError,
+  Recommendation, ReviewOutcome, RiskReport, StepRecord, SupervisorDecision, WorkflowError,
 } from "@onboarding/contracts";
 import { Annotation } from "@langchain/langgraph";
 
@@ -31,6 +31,8 @@ export const ReviewState = Annotation.Root({
   recommendation: once<Recommendation>("recommendation"), //     recommendation_agent
   policyOutcome: once<PolicyOutcome>("policyOutcome"), //        policy_evaluation
   humanDecision: once<HumanDecision>("humanDecision"), //        human_approval
+  /** Every step's output, attempts and failure reasons, so a review can be understood later. */
+  steps: list<StepRecord>(), //                                  each step adds its own record
   errors: list<WorkflowError>(), //                              any node
   outcome: once<ReviewOutcome>("outcome"), //                    finalize or fail_review
 });

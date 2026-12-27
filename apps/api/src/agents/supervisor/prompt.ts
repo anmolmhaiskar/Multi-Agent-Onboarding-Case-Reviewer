@@ -1,6 +1,6 @@
 import { COMMON_RULES } from "../prompt-helpers.ts";
 
-export const SUPERVISOR_PROMPT_VERSION = "supervisor-v2";
+export const SUPERVISOR_PROMPT_VERSION = "supervisor-v3";
 
 const ROLE = `You are the Supervisor of a bank onboarding review. You direct three specialists and one Recommendation Agent. You do not assess the case yourself, change findings or approve anything.
 

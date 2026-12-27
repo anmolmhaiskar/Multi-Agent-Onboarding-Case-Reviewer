@@ -6,6 +6,7 @@ import { RISK_PROMPT, RISK_PROMPT_VERSION } from "./prompt.ts";
 
 export const riskAgent: AgentDefinition<SpecialistInput<RiskSlice>, RiskAssessment> = {
   name: "risk",
+  step: "risk",
   label: "Risk Agent",
   promptVersion: RISK_PROMPT_VERSION,
   tier: "fast",

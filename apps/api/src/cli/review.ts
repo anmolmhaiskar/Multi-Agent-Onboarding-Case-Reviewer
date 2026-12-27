@@ -1,89 +1,119 @@
-import { randomUUID } from "node:crypto";
+import { userInfo } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { AgentNameSchema, type AgentReport } from "@onboarding/contracts";
-import { MemorySaver } from "@langchain/langgraph";
-import { MemoryOutcomeRecorder } from "../actions/record-outcome.ts";
-import { loadEnvFile, modelFromEnv } from "../config/env.ts";
-import { MemoryTrace } from "../events/trace.ts";
+import { AgentNameSchema, type TraceEvent } from "@onboarding/contracts";
+import { z } from "zod";
+import { approvalTtlFromEnv, databaseUrlFromEnv, loadEnvFile, modelFromEnv } from "../config/env.ts";
+import { connect } from "../db/client.ts";
 import { MockModel } from "../llm/mock-model.ts";
-import { DecisionError, ReviewRunner, type ReviewResult } from "../orchestration/review-runner.ts";
-import { loadSampleCases } from "../sample-cases.ts";
+import { DecisionError } from "../orchestration/review-runner.ts";
+import { ReviewService } from "../services/review-service.ts";
+import { renderDetails, renderShort } from "./render.ts";
+
+const HELP = `pnpm review --case <id> [--mode exception|approval] [--details]   run a review
+pnpm review --list                                                see saved reviews
+pnpm review --show <review id> [--details]                        read a saved review
+pnpm review --decide <review id>                                  decide a waiting review
+pnpm review --recover                                             clean up reviews interrupted by a crash or Ctrl+C
+Add --fail <agent> to simulate a failure, and --how outage|bad-answer to choose the kind.`;
 
 const { values: args } = parseArgs({
-  options: { case: { type: "string", default: "clean" }, mode: { type: "string", default: "exception" }, fail: { type: "string" }, json: { type: "boolean", default: false } },
+  options: {
+    case: { type: "string" }, mode: { type: "string", default: "exception" }, details: { type: "boolean", default: false }, list: { type: "boolean", default: false },
+    show: { type: "string" }, decide: { type: "string" }, recover: { type: "boolean", default: false }, fail: { type: "string" }, how: { type: "string", default: "outage" }, help: { type: "boolean", default: false },
+  },
 });
 
-const cases = loadSampleCases();
-const selected = cases.find((c) => c.id === args.case);
-if (!selected) exit(`Unknown case. Choose one of: ${cases.map((c) => c.id).join(", ")}`);
-if (args.mode !== "exception" && args.mode !== "approval") exit("Unknown mode. Choose exception or approval.");
-const failing = AgentNameSchema.optional().safeParse(args.fail);
-if (!failing.success) exit(`Unknown agent. Choose one of: ${AgentNameSchema.options.join(", ")}`);
+const print = (lines: string[]) => console.log(lines.join("\n"));
+const SHORT_EVENTS: TraceEvent["type"][] = ["checks_completed", "agent_completed", "agent_retry", "agent_failed"];
+const interactive = Boolean(process.stdin.isTTY);
 
-loadEnvFile();
-let model;
-try {
-  model = failing.data ? new MockModel({ delayMs: 250, failing: { [failing.data]: "unavailable" } }) : modelFromEnv(process.env);
-} catch (error) {
-  exit(error instanceof Error ? error.message : "Could not read the settings.");
+function chooseModel() {
+  if (!args.fail) return modelFromEnv(process.env);
+  const agent = AgentNameSchema.safeParse(args.fail);
+  if (!agent.success) throw new UsageError(`Unknown agent. Choose one of: ${AgentNameSchema.options.join(", ")}`);
+  if (args.how === "outage") return new MockModel({ delayMs: 250, failing: { [agent.data]: "unavailable" } });
+  if (args.how === "bad-answer") return new MockModel({ delayMs: 250, scripts: { [agent.data]: () => ({ summary: "An answer that does not follow the contract." }) } });
+  throw new UsageError("Unknown failure. Choose outage or bad-answer.");
 }
+class UsageError extends Error {}
 
-const log = (line = "") => { if (!args.json) console.log(line); };
-const heading = (text: string) => log(`\n${text}\n${"-".repeat(text.length)}`);
-const trace = new MemoryTrace((e) => log(`  ${e.at.slice(11, 23)}  ${e.message}`));
-const runner = new ReviewRunner({ model, trace, outcomes: new MemoryOutcomeRecorder(), checkpointer: new MemorySaver() });
-const reviewId = randomUUID();
+async function main() {
+  if (args.help || !(args.case || args.list || args.show || args.decide || args.recover)) return console.log(HELP);
+  if (args.mode !== "exception" && args.mode !== "approval") throw new UsageError("Unknown mode. Choose exception or approval.");
+  for (const id of [args.show, args.decide]) if (id !== undefined && !z.uuid().safeParse(id).success) throw new UsageError("That is not a review id. Use --list to find one.");
+  loadEnvFile();
+  const model = chooseModel();
+  const connection = connect(databaseUrlFromEnv(process.env));
+  try {
+    const service = new ReviewService({
+      ...connection, model, approvalTtlMs: approvalTtlFromEnv(process.env),
+      onEvent: (e) => { if (args.details || SHORT_EVENTS.includes(e.type)) console.log(`  ${e.message}`); },
+    });
+    await service.expireOverdue();
 
-heading(`${selected.title} (${args.mode} mode, ${model.mode === "mock" ? "simulated AI" : "OpenAI"})`);
-let result = await runner.start(reviewId, selected, args.mode === "exception" ? "human_review_on_exception" : "human_approval_required");
-if (!args.json) showReview(result);
-
-if (result.status === "awaiting_approval" && process.stdin.isTTY && !args.json) {
-  const prompt = createInterface({ input: process.stdin, output: process.stdout });
-  while (result.status === "awaiting_approval") {
-    const decision = (await prompt.question("\nYour decision (approve, reject, return): ")).trim();
-    if (!["approve", "reject", "return"].includes(decision)) continue;
-    const comment = (await prompt.question("Comment (needed if you disagree or return it): ")).trim() || null;
-    try {
-      result = await runner.decide(reviewId, { decision, comment, reviewer: "Command-line reviewer" });
-    } catch (error) {
-      if (!(error instanceof DecisionError)) throw error;
-      log(error.message);
+    if (args.recover) {
+      const { finished, failed } = await service.recover();
+      return console.log(`${finished} finished from a saved decision, ${failed} marked as failed.`);
     }
-  }
-  prompt.close();
-}
-if (args.json) console.log(JSON.stringify({ status: result.status, state: result.state, trace: trace.events }, null, 2));
-else log(`\nStatus: ${result.status}${result.outcome ? ` (${result.outcome.exitReason})` : ""}`);
+    if (args.list) {
+      const rows = await service.list();
+      return print(rows.length === 0 ? ["No reviews yet."] : rows.map((r) => `${r.id}  ${r.createdAt.toISOString().slice(0, 16).replace("T", " ")}  ${r.caseId.padEnd(15)} ${r.status}${r.outcome ? ` (${r.outcome.exitReason})` : ""}`));
+    }
 
-function showReview({ state }: ReviewResult) {
-  for (const report of [state.documentReport, state.identityReport, state.riskReport]) if (report) showReport(report);
-  if (state.recommendation) {
-    const r = state.recommendation;
-    heading(`Recommendation: ${r.decision}`);
-    log(r.rationale);
-    log(`Why not the others: ${r.whyNotOthers}`);
-    for (const step of r.nextSteps) log(`  Next: ${step}`);
-  }
-  if (state.policyOutcome) {
-    heading(`Policy: ${state.policyOutcome.requiresHuman ? "a person must decide" : "automatic approval allowed"}`);
-    for (const { rule, reason } of state.policyOutcome.firedRules) log(`  ${rule}: ${reason}`);
+    let reviewId = args.show ?? args.decide;
+    if (!reviewId && args.case) {
+      const { review, created } = await service.create(args.case, args.mode === "exception" ? "human_review_on_exception" : "human_approval_required");
+      reviewId = review.id;
+      if (created) {
+        console.log(`${review.caseSnapshot.title} (${args.mode} mode, ${model.mode === "mock" ? "simulated AI" : "OpenAI"})\n`);
+        await service.run(reviewId);
+      } else {
+        console.log(`This case already has a review in progress (${review.status}), so here it is.`);
+      }
+    }
+    if (!reviewId) return;
+
+    let history = await service.history(reviewId);
+    print([...(args.details ? renderDetails(history) : []), ...renderShort(history)]);
+    if (history.review.status === "awaiting_approval" && interactive && !args.show) {
+      await askForDecision(service, reviewId);
+      history = await service.history(reviewId);
+      print(renderShort(history).slice(-3));
+    }
+    console.log(`\nReview id: ${reviewId}${args.details ? "" : `\nFull record: pnpm review --show ${reviewId} --details`}`);
+    if (history.review.status === "awaiting_approval") console.log(`Decide later: pnpm review --decide ${reviewId}`);
+  } finally {
+    await connection.close();
   }
 }
 
-function showReport(report: AgentReport) {
-  heading(`${report.agent} agent: ${report.status} (${report.meta.model}, ${report.meta.attempts} attempt${report.meta.attempts === 1 ? "" : "s"})`);
-  if (report.status === "failed") return log(report.error.message);
-  log(report.summary);
-  if ("riskLevel" in report) log(`Risk level: ${report.riskLevel}`);
-  for (const f of report.findings) {
-    log(`  [${f.severity}] ${f.description}`);
-    for (const e of f.evidence) log(`      ${e.field}: ${e.observed ?? "missing"}${e.expected === null ? "" : ` (expected ${e.expected})`}`);
+/** Leaving the answer empty keeps the review waiting. It is saved, so it can be decided later. */
+async function askForDecision(service: ReviewService, reviewId: string) {
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    for (;;) {
+      const decision = (await prompt.question("\nYour decision (approve, reject, return, or Enter to decide later): ")).trim();
+      if (!decision) return;
+      if (!["approve", "reject", "return"].includes(decision)) continue;
+      const comment = (await prompt.question("Comment (needed if you disagree or return it): ")).trim() || null;
+      try {
+        await service.decide(reviewId, { decision, comment, reviewer: userInfo().username });
+        return;
+      } catch (error) {
+        if (!(error instanceof DecisionError)) throw error;
+        console.log(error.message);
+      }
+    }
+  } finally {
+    prompt.close();
   }
 }
 
-function exit(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
+main().catch((error: unknown) => {
+  const code = (error as { cause?: { code?: string }; code?: string }).cause?.code ?? (error as { code?: string }).code;
+  if (code === "ECONNREFUSED") console.error("Postgres is not running. Start it with: pnpm db:setup");
+  else if (code === "42P01") console.error("The tables do not exist yet. Create them with: pnpm db:setup");
+  else console.error(error instanceof Error ? error.message : "Something went wrong.");
+  process.exitCode = 1;
+});

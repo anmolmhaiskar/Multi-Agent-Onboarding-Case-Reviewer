@@ -26,3 +26,15 @@ export function modelFromEnv(source: NodeJS.ProcessEnv): ModelClient {
   if (env.data.MODEL_MODE === "mock") return new MockModel({ delayMs: 250 });
   return new OpenAIModel({ apiKey: env.data.OPENAI_API_KEY, fastModel: env.data.OPENAI_FAST_MODEL, strongModel: env.data.OPENAI_STRONG_MODEL });
 }
+
+export function databaseUrlFromEnv(source: NodeJS.ProcessEnv): string {
+  const url = z.url({ protocol: /^postgres(ql)?$/ }).safeParse(source["DATABASE_URL"]);
+  if (!url.success) throw new Error("Check your .env file: DATABASE_URL");
+  return url.data;
+}
+
+export function approvalTtlFromEnv(source: NodeJS.ProcessEnv): number {
+  const hours = z.coerce.number().positive().max(24 * 30).safeParse(source["APPROVAL_TTL_HOURS"] || 24);
+  if (!hours.success) throw new Error("Check your .env file: APPROVAL_TTL_HOURS");
+  return hours.data * 3_600_000;
+}
