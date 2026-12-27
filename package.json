@@ -1,0 +1,12 @@
+{
+  "name": "onboarding-case-reviewer",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @onboarding/api test",
+    "review": "pnpm --silent --filter @onboarding/api review"
+  }
+}

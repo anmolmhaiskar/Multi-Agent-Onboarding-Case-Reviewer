@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+.env
+*.sqlite*
+.DS_Store
+
+# Personal planning notes, not part of the submission
+/boitglobal_*.md
+/chatgpt-learnings.md
