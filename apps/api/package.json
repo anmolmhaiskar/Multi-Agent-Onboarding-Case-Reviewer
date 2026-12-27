@@ -5,7 +5,8 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "test": "vitest run",
-    "review": "node src/cli/review.ts"
+    "review": "node src/cli/review.ts",
+    "evaluate": "node src/cli/evaluate.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

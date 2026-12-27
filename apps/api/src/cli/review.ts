@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { AgentNameSchema, type AgentReport } from "@onboarding/contracts";
 import { MemorySaver } from "@langchain/langgraph";
 import { MemoryOutcomeRecorder } from "../actions/record-outcome.ts";
-import { modelFromEnv } from "../config/env.ts";
+import { loadEnvFile, modelFromEnv } from "../config/env.ts";
 import { MemoryTrace } from "../events/trace.ts";
 import { MockModel } from "../llm/mock-model.ts";
 import { DecisionError, ReviewRunner, type ReviewResult } from "../orchestration/review-runner.ts";
@@ -22,9 +21,7 @@ if (args.mode !== "exception" && args.mode !== "approval") exit("Unknown mode. C
 const failing = AgentNameSchema.optional().safeParse(args.fail);
 if (!failing.success) exit(`Unknown agent. Choose one of: ${AgentNameSchema.options.join(", ")}`);
 
-const envFile = new URL("../../../../.env", import.meta.url);
-if (existsSync(envFile)) process.loadEnvFile(envFile);
-
+loadEnvFile();
 let model;
 try {
   model = failing.data ? new MockModel({ delayMs: 250, failing: { [failing.data]: "unavailable" } }) : modelFromEnv(process.env);

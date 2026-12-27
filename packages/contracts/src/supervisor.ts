@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SpecialistNameSchema } from "./agent.ts";
 
 const sentence = z.string().trim().min(1).max(600);
 
@@ -23,6 +24,8 @@ export const DelegateSpecialistsSchema = z.strictObject({
 export const ReviewReportsSchema = z.strictObject({
   action: z.enum(["delegate_recommendation", "stop_review"]),
   conflicts: z.array(z.strictObject({ description: sentence, findingIds: z.array(z.string()) })).max(5),
+  /** Stopping needs a named report that cannot be used. Disagreement alone is not enough. */
+  unusableReports: z.array(SpecialistNameSchema).max(3),
   reason: sentence,
 });
 

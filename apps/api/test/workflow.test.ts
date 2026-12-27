@@ -68,15 +68,22 @@ describe("supervisor workflow", () => {
   });
 
   it("lets the supervisor stop a review", async () => {
-    const { runner, agentCalls } = setup({ scripts: { supervisor: (r, answer) => (r.schemaName === "review_reports" ? { action: "stop_review", conflicts: [], reason: "The reports contradict each other." } : answer) } });
+    const { runner, agentCalls } = setup({ scripts: { supervisor: (r, answer) => (r.schemaName === "review_reports" ? { action: "stop_review", conflicts: [], unusableReports: ["risk"], reason: "The risk report does not address its task." } : answer) } });
     expect((await runner.start("r", sample("clean"), EXCEPTION)).outcome).toMatchObject({ exitReason: "supervisor_stopped" });
     expect(agentCalls()).not.toContain("recommendation");
+  });
+
+  it("does not let the supervisor stop only because reports disagree", async () => {
+    const stop = { action: "stop_review", conflicts: [{ description: "The reports disagree.", findingIds: [] }], unusableReports: [], reason: "Conflict" };
+    const { runner, model } = setup({ scripts: { supervisor: (r, answer) => (r.schemaName === "review_reports" && !r.repair ? stop : answer) } });
+    expect((await runner.start("r", sample("documents"), EXCEPTION)).status).toBe("awaiting_approval");
+    expect(model.requests.find((r) => r.repair)?.repair?.problems[0]).toMatch(/unusableReports/);
   });
 
   it("rejects a supervisor that skips a specialist or jumps to the recommendation", async () => {
     for (const bad of [
       { action: "delegate_specialists", tasks: { document: { objective: "x", focusPoints: [] } }, reason: "x" },
-      { action: "delegate_recommendation", conflicts: [], reason: "x" },
+      { action: "delegate_recommendation", conflicts: [], unusableReports: [], reason: "x" },
     ]) {
       const { runner, agentCalls } = setup({ scripts: { supervisor: () => bad } });
       expect((await runner.start("r", sample("clean"), EXCEPTION)).status).toBe("failed");

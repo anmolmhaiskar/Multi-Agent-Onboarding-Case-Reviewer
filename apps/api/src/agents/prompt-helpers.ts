@@ -11,12 +11,12 @@ export const COMMON_RULES = `Rules that always apply:
 export const asData = (label: string, value: unknown): string =>
   `<data name="${label}">\n${JSON.stringify(value, null, 1).replaceAll("<", "\\u003c")}\n</data>`;
 
-export const compactCheck = ({ id, status, severity, summary }: CheckResult) => ({ id, status, severity, summary });
+export const compactCheck = ({ id, status, severity, summary, nextStep }: CheckResult) => ({ id, status, severity, summary, nextStep });
 
 export const renderSpecialist = (task: SpecialistTask, checks: readonly CheckResult[], facts: ReadonlyMap<string, unknown>): string =>
   [
     asData("supervisor_task", task),
     asData("coded_checks", checks.map(compactCheck)),
     asData("case_fields", Object.fromEntries(facts)),
-    "Assess the case within your responsibility. Cite check ids in checkIds and case_fields keys in fields.",
+    "Assess the case within your responsibility. Cite check ids in checkIds and case_fields keys in fields. The bank already has each check's nextStep, so list only different actions in nextSteps.",
   ].join("\n\n");

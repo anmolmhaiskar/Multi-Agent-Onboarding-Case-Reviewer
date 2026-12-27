@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { z } from "zod";
 import { MockModel } from "../llm/mock-model.ts";
 import type { ModelClient } from "../llm/model-client.ts";
@@ -12,6 +13,11 @@ const EnvSchema = z.discriminatedUnion("MODEL_MODE", [
     OPENAI_STRONG_MODEL: z.string().min(1),
   }),
 ]);
+
+export function loadEnvFile(): void {
+  const file = new URL("../../../../.env", import.meta.url);
+  if (existsSync(file)) process.loadEnvFile(file);
+}
 
 /** Stops with a clear message when settings are missing. Values are never printed. */
 export function modelFromEnv(source: NodeJS.ProcessEnv): ModelClient {

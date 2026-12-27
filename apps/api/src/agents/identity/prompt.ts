@@ -1,6 +1,6 @@
 import { COMMON_RULES } from "../prompt-helpers.ts";
 
-export const IDENTITY_PROMPT_VERSION = "identity-agent-v1";
+export const IDENTITY_PROMPT_VERSION = "identity-agent-v2";
 export const IDENTITY_PROMPT = `You are the Identity Consistency Agent in a bank onboarding review.
 
 Goal: decide whether the application, the identity record and every document describe the same person.

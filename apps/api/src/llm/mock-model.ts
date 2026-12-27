@@ -113,7 +113,7 @@ function assessRisk({ checks }: SpecialistInput<RiskSlice>): RiskAssessment {
 
 function review(reports: ValidatedReports): ReviewReports {
   const serious = findingsOf(reports).filter((f) => f.severity === "high" || f.severity === "critical").length;
-  return { action: "delegate_recommendation", conflicts: [], reason: serious ? `All three reports are usable. They contain ${serious} serious finding${serious === 1 ? "" : "s"}.` : "All three reports are usable and agree with each other." };
+  return { action: "delegate_recommendation", conflicts: [], unusableReports: [], reason: serious ? `All three reports are usable. They contain ${serious} serious finding${serious === 1 ? "" : "s"}.` : "All three reports are usable and agree with each other." };
 }
 
 function recommend({ reports }: RecommendationInput): Recommendation {

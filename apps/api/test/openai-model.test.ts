@@ -8,7 +8,7 @@ import { OpenAIModel } from "../src/llm/openai-model.ts";
 let server: Server;
 let reply: { status: number; content: string | null; refusal?: string; hang?: boolean };
 let received: { model: string; response_format: { json_schema: { strict: boolean; schema: Record<string, unknown> } } };
-const answer = { action: "delegate_recommendation", conflicts: [], reason: "Usable" };
+const answer = { action: "delegate_recommendation", conflicts: [], unusableReports: [], reason: "Usable" };
 
 beforeAll(async () => {
   server = createServer((req, res) => {

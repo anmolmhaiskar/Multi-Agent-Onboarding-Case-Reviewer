@@ -46,8 +46,12 @@ const unknownFindings = (ids: readonly string[], findings: readonly Finding[]) =
   return ids.filter((id) => !known.has(id)).map((id) => `Unknown finding id "${id}".`);
 };
 
-export const reviewProblems = (decision: ReviewReports, findings: readonly Finding[]): string[] =>
-  decision.conflicts.flatMap((c) => unknownFindings(c.findingIds, findings));
+export function reviewProblems(decision: ReviewReports, findings: readonly Finding[]): string[] {
+  const problems = decision.conflicts.flatMap((c) => unknownFindings(c.findingIds, findings));
+  if ((decision.action === "stop_review") !== decision.unusableReports.length > 0)
+    problems.push("Use stop_review only when unusableReports names a report. Conflicts between usable reports go to the Recommendation Agent.");
+  return problems;
+}
 
 export function recommendationProblems(recommendation: Recommendation, findings: readonly Finding[]): string[] {
   const problems = unknownFindings(recommendation.supportingFindingIds, findings);

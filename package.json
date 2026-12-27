@@ -7,6 +7,7 @@
   "scripts": {
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @onboarding/api test",
-    "review": "pnpm --silent --filter @onboarding/api review"
+    "review": "pnpm --silent --filter @onboarding/api review",
+    "evaluate": "pnpm --silent --filter @onboarding/api evaluate"
   }
 }
