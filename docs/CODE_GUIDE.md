@@ -64,6 +64,7 @@ trial1/
     db/                   Database tables and connection
     http/                 The web API and the live stream
     screening/            Watchlist name check in worker threads
+    observability/        Sends traces to LangSmith, if switched on
     events/ actions/ config/
   apps/api/test/          Automated tests
   apps/web/src/           The dashboard in the browser
@@ -338,6 +339,8 @@ We write each schema once with Zod and get two things from it: a check while the
 
 [review-dispatcher.ts](../apps/api/src/services/review-dispatcher.ts) controls how many reviews run together: five at a time, with 50 waiting. If more arrive, the API answers "busy". This protects the server and the AI provider.
 
+[insights.ts](../apps/api/src/services/insights.ts) counts reviews, retries and failures for the Monitoring page. It also prepares the AML Screening and Risk Rules pages. It only reads.
+
 ### 5.4 Orchestration: the workflow
 **Folder:** `apps/api/src/orchestration/`
 
@@ -366,6 +369,7 @@ These files hold the important rules. There is no AI in them.
 | [handoff.ts](../apps/api/src/orchestration/policy/handoff.ts) | Is this result good enough to pass on? | `gateReports`, `assessmentProblems`, `recommendationProblems` |
 | [decision.ts](../apps/api/src/orchestration/policy/decision.ts) | Can this finish without a person? | `evaluatePolicy`, `authorise` |
 | [lifecycle.ts](../apps/api/src/orchestration/policy/lifecycle.ts) | May the status change from A to B? | `assertTransition` |
+| [rulebook.ts](../apps/api/src/orchestration/policy/rulebook.ts) | How do we explain the rules on the Risk Rules page? | `ruleBook` |
 
 The limits are in `execution.ts`: 2 tries per agent, 15 seconds per model call, 35 seconds per agent and 3 minutes per review.
 
@@ -458,6 +462,9 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | `GET /api/reviews/:id` | Everything about one review |
 | `GET /api/reviews/:id/stream` | The live stream |
 | `POST /api/reviews/:id/decision` | A person's decision |
+| `GET /api/monitoring`, `GET /api/rules`, `GET /api/screening` | The data of these three pages |
+| `POST /api/screening/check` | Check one name |
+| `GET /api/tracing`, `GET /api/reviews/:id/trace` | The LangSmith address of the project, or of one review |
 
 ### 5.10 Screening in worker threads
 **Folder:** `apps/api/src/screening/`
@@ -470,18 +477,36 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 
 **Why not use threads for the AI calls too?** Waiting for OpenAI uses almost no processor time. Node can wait for many answers at once without threads.
 
-### 5.11 Dashboard
+### 5.11 Tracing with LangSmith
+
+A **trace** is a recording of one review: every step, what went in, what came out, how long it took and what failed.
+
+| File | What it does |
+|---|---|
+| [tracing.ts](../apps/api/src/observability/tracing.ts) | Switches tracing on, records steps and finds the address of a trace |
+| [studio.ts](../apps/api/src/studio.ts), [langgraph.json](../apps/api/langgraph.json) | Let LangSmith Studio open our graph |
+
+LangGraph records its own steps. But our app **handles** failures: when an agent fails, `runAgent` returns a normal result that says "failed", so LangSmith would show it as a success. The function `traced` solves this. It marks the step as an error in LangSmith, and still gives our code the normal result.
+
+`traced` is used in `review-runner.ts` (the whole review), `run-agent.ts` (each agent and each attempt) and `name-screener.ts`. `reportError` records failed requests and other faults. When tracing is off, both do nothing extra.
+
+### 5.12 Dashboard
 **Folder:** `apps/web/src/`
 
 | File | What it does |
 |---|---|
-| [main.tsx](../apps/web/src/main.tsx), [app.tsx](../apps/web/src/app.tsx) | Start the page, show the header and choose the screen |
+| [main.tsx](../apps/web/src/main.tsx), [app.tsx](../apps/web/src/app.tsx) | Start the page and choose the screen |
+| [shell.tsx](../apps/web/src/components/shell.tsx) | The sidebar, the top bar with the search, and the menu on small screens |
+| [error-boundary.tsx](../apps/web/src/components/error-boundary.tsx) | If one page breaks, shows a message and keeps the menu working |
+| [store.ts](../apps/web/src/lib/store.ts) | The search, your name and the default mode, shared by several pages |
 | [styles.css](../apps/web/src/styles.css) | Colours, font and shared looks |
 | [api.ts](../apps/web/src/lib/api.ts) | Sends requests and turns failures into clear messages |
 | [queries.ts](../apps/web/src/lib/queries.ts) | Says how long loaded data stays fresh |
 | [format.ts](../apps/web/src/lib/format.ts) | Dates, amounts and names as text |
 | [ui.tsx](../apps/web/src/components/ui.tsx) | Buttons, labels, icons and error boxes |
-| [cases-page.tsx](../apps/web/src/features/cases/cases-page.tsx), [case-panel.tsx](../apps/web/src/features/cases/case-panel.tsx) | The case list, one case, its earlier reviews and the start button |
+| [cases-page.tsx](../apps/web/src/features/cases/cases-page.tsx) | The numbers, the case list and the next decision |
+| [case-page.tsx](../apps/web/src/features/cases/case-page.tsx), [case-panel.tsx](../apps/web/src/features/cases/case-panel.tsx) | One case, its earlier reviews and the start button |
+| [mode-choice.tsx](../apps/web/src/features/cases/mode-choice.tsx), [risk-flags.tsx](../apps/web/src/features/cases/risk-flags.tsx) | Small parts used on more than one page |
 | [new-case-dialog.tsx](../apps/web/src/features/cases/new-case-dialog.tsx) | Add a case from text or a file |
 | [review-page.tsx](../apps/web/src/features/reviews/review-page.tsx) | Puts the review screen together |
 | [use-review.ts](../apps/web/src/features/reviews/use-review.ts) | Loads a review and listens to the live stream |
@@ -490,10 +515,12 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | [document-viewer.tsx](../apps/web/src/features/reviews/document-viewer.tsx) | Shows an original document on the left, beside its findings |
 | [plain-language.ts](../apps/web/src/features/reviews/plain-language.ts) | Turns technical names, ids and dates into simple words |
 | [outcome-card.tsx](../apps/web/src/features/reviews/outcome-card.tsx) | The AI's advice, the final decision and the form for a person |
+| [monitoring-page.tsx](../apps/web/src/features/monitoring/monitoring-page.tsx), [workflow-graph.tsx](../apps/web/src/features/monitoring/workflow-graph.tsx) | Numbers, failures and the picture of the workflow |
+| [screening-page.tsx](../apps/web/src/features/screening/screening-page.tsx), [documents-page.tsx](../apps/web/src/features/documents/documents-page.tsx), [rules-page.tsx](../apps/web/src/features/rules/rules-page.tsx), [settings-page.tsx](../apps/web/src/features/settings/settings-page.tsx) | The other pages of the menu |
 
-**Where is the state?** Data from the server is kept in one place, the TanStack Query cache. The live stream updates that same place. Only small things, such as the text you are typing, live inside a component.
+**Where is the state?** Data from the server is kept in one place, the TanStack Query cache. The live stream updates that same place. A small Zustand store keeps what several pages share, such as your name. We did not use Redux, because the query cache already does most of its work. Only small things, such as the text you are typing, live inside a component.
 
-### 5.12 Small helper files
+### 5.13 Small helper files
 
 | File | What it does |
 |---|---|
@@ -504,7 +531,7 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | [sample-cases.ts](../apps/api/src/sample-cases.ts) | Reads and validates the sample customers |
 | [sample-cases.json](../data/sample-cases.json) | The six invented customers |
 
-### 5.13 Tests
+### 5.14 Tests
 **Folder:** `apps/api/test/`
 
 | File | What it proves |
@@ -518,12 +545,14 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | [api.db.test.ts](../apps/api/test/api.db.test.ts) | The web API and live stream work over real HTTP |
 | [dispatcher.test.ts](../apps/api/test/dispatcher.test.ts) | Only the allowed number of reviews run together |
 | [screening.test.ts](../apps/api/test/screening.test.ts) | Name matching works, and a broken worker never means "pass" |
+| [tracing.test.ts](../apps/api/test/tracing.test.ts) | Failures appear as errors in LangSmith, and LangSmith being down does not matter. Uses a fake server |
 | [review-model.test.ts](../apps/web/test/review-model.test.ts) | The dashboard shows the right status for each step |
 | [outcome-card.test.tsx](../apps/web/test/outcome-card.test.tsx) | The decision form appears exactly when a person must decide |
+| [workflow-graph.test.tsx](../apps/web/test/workflow-graph.test.tsx) | The picture shows failures and never hides a new step |
 | [test-database.ts](../apps/api/test/test-database.ts) | Prepares a separate database for tests |
 | [helpers.ts](../apps/api/test/helpers.ts) | Shared setup for the other tests |
 
-### 5.14 Project setup files
+### 5.15 Project setup files
 
 | File | What it does |
 |---|---|
@@ -573,6 +602,8 @@ You can also work in the terminal. Try these, and look for the steps from sectio
 | Change the order of steps | `graph.ts` and `nodes.ts` |
 | Change a table | `db/schema.ts`, then run `pnpm --filter @onboarding/api db:generate` and `pnpm db:setup` |
 | Change the look of the dashboard | `apps/web/src/styles.css` and `components/ui.tsx` |
+| Record another step in LangSmith | Put `traced` around it, as in `name-screener.ts` |
+| Add a page to the menu | `components/shell.tsx` and `app.tsx` |
 | Add a request to the API | `http/app.ts`, `packages/contracts/src/api.ts` and `apps/web/src/lib/api.ts` |
 | Add a sample customer | `data/sample-cases.json`, then run `pnpm --filter @onboarding/api sample-documents`, and the expected results in `evaluate.ts` and `checks.test.ts` |
 

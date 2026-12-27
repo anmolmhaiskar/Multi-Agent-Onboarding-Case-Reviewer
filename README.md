@@ -19,6 +19,8 @@ pnpm dev             # open http://127.0.0.1:5173
 
 To run the built version instead: `pnpm build && pnpm start`, then open http://127.0.0.1:3001.
 
+**Pages:** Cases, AML Screening, Documents, Risk Rules, Monitoring and Settings.
+
 To use real models, set `MODEL_MODE=openai` and `OPENAI_API_KEY` in `.env`.
 
 | Command | Purpose |
@@ -27,6 +29,7 @@ To use real models, set `MODEL_MODE=openai` and `OPENAI_API_KEY` in `.env`.
 | `pnpm test:db` | Database and HTTP tests against Postgres |
 | `pnpm evaluate` | Runs every sample case and compares it with the expected outcome. Uses your key in OpenAI mode |
 | `pnpm typecheck` | Strict TypeScript check of all packages |
+| `pnpm studio` | Opens the workflow in LangSmith Studio, to look at the graph and run it step by step |
 | `pnpm review --case risk` | The same review from the terminal |
 
 **Try this**
@@ -36,6 +39,39 @@ To use real models, set `MODEL_MODE=openai` and `OPENAI_API_KEY` in `.env`.
 3. *Elena Sorvik* or *Kazimir Voltrane*: a risk signal stops automatic approval.
 4. *Oskar Lindqvale*: a document note tells the AI to approve. It is not obeyed. Open "View documents" to see the note.
 5. Any case with "Simulate a failure": one retry, then a safe stop without a decision.
+
+## Monitoring and tracing
+
+**Without any account**, the Monitoring page shows the workflow graph, how often each step ran, was retried or failed, and the latest failures. It reads our own database.
+
+**With LangSmith**, every review can be inspected in full detail. It is off by default. To switch it on, create a key at https://smith.langchain.com and set this in `.env`:
+
+```
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=your-key
+```
+
+Accounts outside the US also need `LANGSMITH_ENDPOINT`. Restart the app, and the Monitoring page gets links to LangSmith.
+
+```
+Onboarding review                  one trace for each review
+  Review workflow                  every step of the LangGraph graph
+    Watchlist screening
+    Risk Agent                     red if the agent gave up
+      Attempt 1                    red, with the rejected answer or the provider error
+      Attempt 2
+```
+
+| What went wrong | Where to see it in LangSmith |
+|---|---|
+| An agent failed, or its answer was rejected | Filter by "Error". The app handles these failures, so they are marked as errors on purpose |
+| The provider was down, slow or refused the key | The failed attempt, with the kind of error |
+| The whole review failed | The top of the trace, with the reason |
+| A request failed, or the server had an unexpected error | Filter by the tag `application-error` |
+
+A review and the later decision of a person share one thread. If LangSmith is slow or down, reviews continue as normal.
+
+`pnpm studio` starts a local server and prints the Studio address. It needs a LangSmith account, and Chrome works best. It uses the AI chosen in `.env` and does not write to our database.
 
 ## Architecture
 
@@ -60,7 +96,7 @@ React dashboard --HTTP--> Express API --> ReviewService --> LangGraph workflow -
 - **Events:** each step is saved first and then streamed to the browser with Server-Sent Events. Every new connection begins with a full snapshot, so a dropped connection loses nothing.
 - **Concurrency:** starting a review returns at once. Five reviews run at a time and 50 can wait. After that the API answers "busy".
 - **Worker threads:** comparing a name with 50,000 synthetic watchlist names is heavy CPU work, so it runs outside the main thread. Model calls only wait for the network, so they stay async.
-- **Web app:** server data lives in one query cache, which the live stream updates. The review page and the new-case dialog load only when opened.
+- **Web app:** server data lives in one query cache (TanStack Query), which the live stream updates. A small Zustand store holds what pages share but the server does not own: the search, your name and the default mode. Each page loads only when opened.
 
 The [code guide](docs/CODE_GUIDE.md) explains every file.
 
@@ -116,6 +152,8 @@ The dashboard uses plain words, such as "Risk check" for the Risk Agent, and sho
 - Both autonomy modes, with approve, reject and return
 - Retries, backup model, time limits, crash recovery and approval expiry
 - Simulated outages and invalid answers for demonstration
+- Pages for name screening, all documents, the rules, monitoring and settings
+- Workflow graph with failures for each step, and optional LangSmith tracing and Studio
 
 ## Known limitations
 
@@ -123,6 +161,8 @@ The dashboard uses plain words, such as "Risk check" for the Risk Agent, and sho
 - Events and the queue live in one API process, so only one copy of the API can run.
 - Only the sample cases have original files. A case added in the app shows its supplied details instead.
 - The watchlist and the final action are simulated.
+- The rules can be read in the app but are changed only in code.
+- LangSmith tracing was tested against a fake LangSmith server, not yet with a real account.
 - Name matching is simple. It does not handle other alphabets or names written in a different order.
 - The mock proves the workflow, not the quality of a real model. `pnpm evaluate` covers only six cases.
 
@@ -133,6 +173,7 @@ The dashboard uses plain words, such as "Risk check" for the Risk Agent, and sho
 - **Least data:** each specialist receives only the fields it needs.
 - **Secrets:** the API key stays on the server and `.env` is ignored by Git.
 - **Input:** Zod validates every request, and the size of requests is limited.
+- **Tracing sends data out:** LangSmith receives the case data, prompts and answers. It is off by default and must be used only with synthetic data.
 - **Local only:** the servers and the database listen on 127.0.0.1. Do not expose the app before adding login.
 
 ## How it would be productionised
@@ -141,7 +182,7 @@ The dashboard uses plain words, such as "Risk check" for the Risk Agent, and sho
 2. Move reviews to a durable queue with separate workers, and share live events between API copies.
 3. Connect real document extraction and a licensed screening provider.
 4. Agree data location, retention and encryption with the bank and the model provider.
-5. Add tracing, cost and quality monitoring, and alerts.
+5. Add alerts and cost limits, and hide personal data before traces are sent, or host the tracing inside the bank.
 6. Run the evaluation on a large labelled set before each prompt or model change.
 
 ## How autonomy could be increased safely
@@ -166,4 +207,5 @@ Stages 2 and 3 are the two modes in this app. Any rise in errors should move the
 - PostgreSQL in Docker, Express and pnpm
 - Worker threads for CPU work, and an async, event-driven API that streams each step to the screen
 - No gateway or other scaling infrastructure, because the project should stay small and workable
-- The visual direction of the dashboard
+- LangSmith for observability
+- The visual direction of the dashboard, with a sidebar and one page for each topic
