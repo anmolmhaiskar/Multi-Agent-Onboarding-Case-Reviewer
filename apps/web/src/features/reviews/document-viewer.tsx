@@ -1,5 +1,5 @@
 import type { CaseDocument, ReviewDetail } from "@onboarding/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, QuietButton } from "../../components/ui.tsx";
 import { formatDate } from "../../lib/format.ts";
 import { Bullets, CheckList } from "./check-list.tsx";
@@ -8,11 +8,23 @@ import { documentPoints } from "./review-model.ts";
 
 const ZOOM = { min: 1, max: 3, step: 0.5 };
 
+interface ViewerProps {
+  caseId: string;
+  documents: readonly CaseDocument[];
+  originals: readonly string[];
+  documentId: string;
+  onSelect: (id: string) => void;
+  onClose: () => void;
+  /** Without a review next to it, the document can use the whole screen. */
+  fullWidth?: boolean;
+  /** Shown below the document. */
+  children?: ReactNode;
+}
+
 /** The original document: the left 60% of a large screen, or the whole of a small one. */
-export function DocumentViewer({ review, documentId, onSelect, onClose }: { review: ReviewDetail; documentId: string; onSelect: (id: string) => void; onClose: () => void }) {
+export function DocumentViewer({ caseId, documents, originals, documentId, onSelect, onClose, fullWidth = false, children }: ViewerProps) {
   const closeButton = useRef<HTMLButtonElement>(null);
   const [zoom, setZoom] = useState(ZOOM.min);
-  const documents = review.caseSnapshot.documents;
   const current = documents.find((d) => d.id === documentId);
 
   useEffect(() => {
@@ -33,7 +45,7 @@ export function DocumentViewer({ review, documentId, onSelect, onClose }: { revi
 
   if (!current) return null;
   return (
-    <section aria-label="Original document" className="fixed inset-y-0 left-0 z-30 flex w-full flex-col border-r border-line bg-[#e9ebf4] lg:w-[60vw]">
+    <section aria-label="Original document" className={`fixed inset-y-0 left-0 z-30 flex w-full flex-col border-r border-line bg-[#e9ebf4] ${fullWidth ? "" : "lg:w-[60vw]"}`}>
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-white px-4 py-3">
         <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto p-0.5 max-xl:order-last max-xl:basis-full">
           {documents.map((d) => (
@@ -47,11 +59,11 @@ export function DocumentViewer({ review, documentId, onSelect, onClose }: { revi
         </div>
         <button ref={closeButton} type="button" onClick={onClose} className="flex items-center gap-1.5 rounded-full bg-ink px-4 py-1.5 text-sm font-semibold text-white"><Icon name="cross" className="size-4" />Close</button>
       </header>
-      <div key={documentId} tabIndex={0} role="group" aria-label="Document, scrollable" className="flex-1 overflow-auto overscroll-contain p-4 sm:p-6">
-        {review.originals.includes(documentId)
-          ? <Original src={`/api/cases/${encodeURIComponent(review.caseId)}/documents/${encodeURIComponent(documentId)}`} name={documentName(current)} zoom={zoom} />
+      <div key={documentId} tabIndex={0} role="group" aria-label="Document, scrollable" className={`flex-1 overflow-auto overscroll-contain p-4 sm:p-6 ${fullWidth ? "lg:px-[20%]" : ""}`}>
+        {originals.includes(documentId)
+          ? <Original src={`/api/cases/${encodeURIComponent(caseId)}/documents/${encodeURIComponent(documentId)}`} name={documentName(current)} zoom={zoom} />
           : <NoOriginal document={current} />}
-        <div className="mt-5 lg:hidden"><DocumentPoints review={review} documentId={documentId} /></div>
+        {children}
       </div>
     </section>
   );

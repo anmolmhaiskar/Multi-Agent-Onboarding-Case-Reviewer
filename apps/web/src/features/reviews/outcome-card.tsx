@@ -5,6 +5,7 @@ import { ErrorNote, Pill, PrimaryButton, type Tone } from "../../components/ui.t
 import { api } from "../../lib/api.ts";
 import { formatMoment } from "../../lib/format.ts";
 import { reviewQuery } from "../../lib/queries.ts";
+import { usePreferences } from "../../lib/store.ts";
 import { commentNeeded, describeFinding, failureReason, outputOf } from "./review-model.ts";
 import { Bullets } from "./check-list.tsx";
 
@@ -54,13 +55,12 @@ function FinalResult({ review }: { review: ReviewDetail }) {
 }
 
 const CHOICES: { value: HumanDecision["decision"]; label: string }[] = [{ value: "approve", label: "Approve" }, { value: "reject", label: "Reject" }, { value: "return", label: "Return for more information" }];
-const REVIEWER_KEY = "reviewer-name";
 
 function DecisionForm({ review }: { review: ReviewDetail }) {
   const client = useQueryClient();
   const [decision, setDecision] = useState<HumanDecision["decision"] | null>(null);
   const [comment, setComment] = useState("");
-  const [reviewer, setReviewer] = useState(() => localStorage.getItem(REVIEWER_KEY) ?? "");
+  const [reviewer, setReviewer] = useState(() => usePreferences.getState().reviewer);
   const query = reviewQuery(review.id);
   const send = useMutation({
     mutationFn: (body: HumanDecision) => api.decide(review.id, body),
@@ -75,7 +75,7 @@ function DecisionForm({ review }: { review: ReviewDetail }) {
       onSubmit={(e) => {
         e.preventDefault();
         if (!decision) return;
-        localStorage.setItem(REVIEWER_KEY, reviewer.trim());
+        usePreferences.getState().setReviewer(reviewer.trim());
         send.mutate({ decision, comment: comment.trim() || null, reviewer: reviewer.trim() });
       }}
     >

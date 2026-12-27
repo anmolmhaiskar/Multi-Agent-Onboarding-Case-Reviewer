@@ -22,5 +22,8 @@ export const caseReviewsQuery = (caseId: string) => queryOptions({
   queryFn: ({ signal }) => api.caseReviews(caseId, signal),
   refetchInterval: ({ state }) => (state.data?.some((r) => ACTIVE.has(r.status)) ? 3_000 : false),
 });
+export const monitoringQuery = queryOptions({ queryKey: ["monitoring"], queryFn: ({ signal }) => api.monitoring(signal) });
+export const screeningQuery = queryOptions({ queryKey: ["screening"], queryFn: ({ signal }) => api.screening(signal) });
+export const rulesQuery = queryOptions({ queryKey: ["rules"], queryFn: ({ signal }) => api.rules(signal) });
 /** The live stream keeps this up to date, so it never becomes stale by age. */
 export const reviewQuery = (id: string) => queryOptions({ queryKey: ["review", id], queryFn: ({ signal }) => api.review(id, signal), staleTime: Infinity });

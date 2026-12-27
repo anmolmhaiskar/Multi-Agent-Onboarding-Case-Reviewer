@@ -7,7 +7,7 @@ import "./styles.css";
 
 // Ask for the data before React draws anything, so both happen at the same time.
 void queryClient.prefetchQuery(infoQuery);
-if (!location.pathname.startsWith("/reviews/")) void queryClient.prefetchQuery(casesQuery);
+if (["/", "/documents"].includes(location.pathname) || location.pathname.startsWith("/cases/")) void queryClient.prefetchQuery(casesQuery);
 
 const root = document.getElementById("root");
 if (!root) throw new Error("The page has no root element.");

@@ -30,7 +30,11 @@ export default function ReviewPage({ id }: { id: string }) {
           <ReviewChecklist review={review} onOpenDocument={setDocumentId} />
         </div>
       </div>
-      {split && <DocumentViewer review={review} documentId={documentId} onSelect={setDocumentId} onClose={closeDocument} />}
+      {split && (
+        <DocumentViewer caseId={review.caseId} documents={review.caseSnapshot.documents} originals={review.originals} documentId={documentId} onSelect={setDocumentId} onClose={closeDocument}>
+          <div className="mt-5 lg:hidden"><DocumentPoints review={review} documentId={documentId} /></div>
+        </DocumentViewer>
+      )}
     </>
   );
 }
