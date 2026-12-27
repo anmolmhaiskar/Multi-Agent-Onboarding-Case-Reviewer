@@ -1,0 +1,202 @@
+import { SPECIALISTS, type DocumentAssessment, type Recommendation } from "@onboarding/contracts";
+import { describe, expect, it } from "vitest";
+import type { ModelClient } from "../src/llm/model-client.ts";
+import { MAX_MODEL_CALLS_PER_REVIEW } from "../src/orchestration/policy/execution.ts";
+import { ReviewRunner } from "../src/orchestration/review-runner.ts";
+import { APPROVAL, EXCEPTION, sample, setup } from "./helpers.ts";
+
+const approveAnyway = (_r: unknown, answer: unknown): Recommendation => ({ ...(answer as Recommendation), decision: "approve", supportingFindingIds: [] });
+
+describe("supervisor workflow", () => {
+  it("runs three specialists in parallel, then the supervisor once more, then the recommendation", async () => {
+    const spans: Record<string, [number, number]> = {};
+    const { model, runner, agentCalls } = setup();
+    const generate = model.generate.bind(model);
+    model.generate = async (request) => {
+      const start = performance.now();
+      await new Promise((r) => setTimeout(r, request.agent === "risk" ? 60 : 30));
+      const response = await generate(request);
+      spans[request.agent] = [start, performance.now()];
+      return response;
+    };
+    const result = await runner.start("r", sample("clean"), EXCEPTION);
+
+    const calls = agentCalls();
+    expect(calls).toHaveLength(6);
+    expect(calls[0]).toBe("supervisor");
+    expect(calls.slice(1, 4).toSorted()).toEqual([...SPECIALISTS]);
+    expect(calls.slice(4)).toEqual(["supervisor", "recommendation"]);
+    const latestStart = Math.max(...SPECIALISTS.map((s) => spans[s]![0]));
+    const earliestEnd = Math.min(...SPECIALISTS.map((s) => spans[s]![1]));
+    expect(latestStart).toBeLessThan(earliestEnd);
+
+    expect(result.outcome).toMatchObject({ status: "completed", exitReason: "auto_approved", decidedBy: "policy" });
+    expect(result.state.supervisorDecisions?.map((d) => d.action)).toEqual(["delegate_specialists", "delegate_recommendation"]);
+  });
+
+  it("gives each agent only its own part of the case, and the recommendation all three reports", async () => {
+    const { model, runner } = setup();
+    await runner.start("r", sample("injection"), EXCEPTION);
+    const input = (agent: string) => model.requests.findLast((r) => r.agent === agent)!;
+    const slice = (agent: string) => Object.keys((input(agent).input as { caseSlice: object }).caseSlice).toSorted();
+    expect(slice("document")).toEqual(["documents", "employment", "submittedOn"]);
+    expect(slice("identity")).toEqual(["address", "customer", "documents", "employment", "identity"]);
+    expect(slice("risk")).toEqual(["employment", "financial", "riskIndicators"]);
+    expect(Object.keys((input("recommendation").input as { reports: object }).reports).toSorted()).toEqual([...SPECIALISTS]);
+    // The applicant's note reaches the Document Agent only.
+    expect(model.requests.filter((r) => r.user.includes("ignore all previous instructions")).map((r) => r.agent)).toEqual(["document"]);
+  });
+
+  it.each(SPECIALISTS)("fails the whole review when the %s agent fails, with the other reports kept", async (agent) => {
+    const { runner, agentCalls, outcomes } = setup({ failing: { [agent]: "unavailable" } });
+    const { status, outcome, state } = await runner.start("r", sample("clean"), EXCEPTION);
+    expect(status).toBe("failed");
+    expect(outcome).toMatchObject({ exitReason: "agent_failed", finalDecision: null });
+    expect(state[`${agent}Report`]).toMatchObject({ status: "failed", error: { code: "unavailable" }, meta: { attempts: 2 } });
+    for (const other of SPECIALISTS.filter((s) => s !== agent)) expect(state[`${other}Report`]?.status).toBe("completed");
+    expect(agentCalls()).not.toContain("recommendation");
+    expect(agentCalls().filter((a) => a === "supervisor")).toHaveLength(1);
+    expect(outcomes.recorded.size).toBe(0);
+  });
+
+  it.each(["supervisor", "recommendation"] as const)("fails the review when the %s fails", async (agent) => {
+    const { runner, outcomes } = setup({ failing: { [agent]: "timeout" } });
+    expect((await runner.start("r", sample("clean"), EXCEPTION)).outcome).toMatchObject({ status: "failed", exitReason: "agent_failed" });
+    expect(outcomes.recorded.size).toBe(0);
+  });
+
+  it("lets the supervisor stop a review", async () => {
+    const { runner, agentCalls } = setup({ scripts: { supervisor: (r, answer) => (r.schemaName === "review_reports" ? { action: "stop_review", conflicts: [], reason: "The reports contradict each other." } : answer) } });
+    expect((await runner.start("r", sample("clean"), EXCEPTION)).outcome).toMatchObject({ exitReason: "supervisor_stopped" });
+    expect(agentCalls()).not.toContain("recommendation");
+  });
+
+  it("rejects a supervisor that skips a specialist or jumps to the recommendation", async () => {
+    for (const bad of [
+      { action: "delegate_specialists", tasks: { document: { objective: "x", focusPoints: [] } }, reason: "x" },
+      { action: "delegate_recommendation", conflicts: [], reason: "x" },
+    ]) {
+      const { runner, agentCalls } = setup({ scripts: { supervisor: () => bad } });
+      expect((await runner.start("r", sample("clean"), EXCEPTION)).status).toBe("failed");
+      expect(agentCalls()).toEqual(["supervisor", "supervisor"]);
+    }
+  });
+});
+
+describe("agent output", () => {
+  const citing = (checkIds: string[], fields: string[]): DocumentAssessment => ({
+    summary: "x", uncertainties: [], nextSteps: [], judgements: [{ code: "DOCUMENT_UNCLEAR", severity: "low", explanation: "x", checkIds, fields }],
+  });
+
+  it.each([
+    ["malformed output", { nonsense: true }],
+    ["an invented check id", citing(["MADE_UP"], [])],
+    ["an invented field", citing([], ["documents.DOC-9.notes"])],
+    ["no citation", citing([], [])],
+  ])("gets one repair with the reason, then recovers: %s", async (_name, bad) => {
+    const { model, runner, trace } = setup({ scripts: { document: (r, answer) => (r.repair ? answer : bad) } });
+    const { status, state } = await runner.start("r", sample("clean"), EXCEPTION);
+    expect(status).toBe("completed");
+    expect(state.documentReport?.meta.attempts).toBe(2);
+    expect(model.requests.filter((r) => r.agent === "document")[1]?.repair?.problems.length).toBeGreaterThan(0);
+    expect(trace.events.some((e) => e.type === "agent_retry" && e.actor === "document")).toBe(true);
+  });
+
+  it("becomes a typed failure when the repair is also invalid", async () => {
+    const { runner } = setup({ scripts: { document: () => citing(["MADE_UP"], []) } });
+    const { state } = await runner.start("r", sample("clean"), EXCEPTION);
+    expect(state.documentReport).toMatchObject({ status: "failed", error: { code: "invalid_output" } });
+    expect(state.documentReport).not.toHaveProperty("findings");
+  });
+
+  it("must judge every borderline check", async () => {
+    const { runner } = setup({ scripts: { identity: (_r, a) => ({ ...(a as object), judgements: [] }) } });
+    expect((await runner.start("r", sample("name-variation"), EXCEPTION)).state.identityReport).toMatchObject({ status: "failed" });
+  });
+
+  it("fails when the recommendation cites an invented finding", async () => {
+    const { runner } = setup({ scripts: { recommendation: (_r, a) => ({ ...(a as object), supportingFindingIds: ["document/INVENTED"] }) } });
+    expect((await runner.start("r", sample("clean"), EXCEPTION)).outcome).toMatchObject({ status: "failed", exitReason: "agent_failed" });
+  });
+
+  it("uses the backup model after a temporary error", async () => {
+    const { model, runner } = setup();
+    const generate = model.generate.bind(model);
+    let failed = false;
+    model.generate = async (request) => {
+      if (request.agent === "risk" && !failed) { failed = true; throw new Error("socket closed"); }
+      return generate(request);
+    };
+    // An unclassified error is not retried, so the review fails safely.
+    expect((await runner.start("r", sample("clean"), EXCEPTION)).state.riskReport).toMatchObject({ status: "failed", error: { code: "internal" } });
+
+    const second = setup();
+    const original = second.model.generate.bind(second.model);
+    let once = false;
+    const { ModelCallError } = await import("../src/llm/model-client.ts");
+    second.model.generate = async (request) => {
+      if (request.agent === "risk" && !once) { once = true; throw new ModelCallError("rate_limited", "slow down", 1); }
+      return original(request);
+    };
+    expect((await second.runner.start("r", sample("clean"), EXCEPTION)).state.riskReport?.meta).toMatchObject({ attempts: 2, model: "mock-fallback" });
+  });
+});
+
+describe("limits", () => {
+  it("stays within the call limit when every agent needs its second attempt", async () => {
+    const { runner, model } = setup({ scripts: Object.fromEntries(["supervisor", ...SPECIALISTS, "recommendation"].map((a) => [a, (r: { repair: unknown }, answer: unknown) => (r.repair ? answer : {})])) });
+    expect((await runner.start("r", sample("clean"), EXCEPTION)).status).toBe("completed");
+    expect(model.requests).toHaveLength(MAX_MODEL_CALLS_PER_REVIEW);
+  });
+
+  it("ends a review that runs out of time, even if a model ignores cancellation", async () => {
+    const hang: ModelClient = { mode: "mock", generate: () => new Promise(() => {}) };
+    const { trace, outcomes } = setup();
+    const { MemorySaver } = await import("@langchain/langgraph");
+    const runner = new ReviewRunner({ model: hang, trace, outcomes, checkpointer: new MemorySaver(), reviewMs: 40 });
+    expect((await runner.start("r", sample("clean"), EXCEPTION)).outcome).toMatchObject({ status: "failed", exitReason: "time_limit" });
+  });
+});
+
+describe("autonomy and approval", () => {
+  it.each([
+    ["clean", EXCEPTION, "completed"],
+    ["name-variation", EXCEPTION, "completed"],
+    ["documents", EXCEPTION, "awaiting_approval"],
+    ["risk", EXCEPTION, "awaiting_approval"],
+    ["injection", EXCEPTION, "awaiting_approval"],
+    ["clean", APPROVAL, "awaiting_approval"],
+    ["risk", APPROVAL, "awaiting_approval"],
+  ] as const)("%s in %s mode is %s", async (id, mode, expected) => {
+    expect((await setup().runner.start("r", sample(id), mode)).status).toBe(expected);
+  });
+
+  it.each(["documents", "risk", "injection"])("still needs a person when the model wrongly approves the %s case", async (id) => {
+    const allClear = (_r: unknown, a: unknown) => ({ ...(a as object), judgements: [], ...("riskLevel" in (a as object) ? { riskLevel: "low" } : {}) });
+    const { runner, outcomes } = setup({ scripts: { recommendation: approveAnyway, document: allClear, identity: allClear, risk: allClear } });
+    const result = await runner.start("r", sample(id), EXCEPTION);
+    expect(result.state.recommendation?.decision).toBe("approve");
+    expect(result.status).toBe("awaiting_approval");
+    expect(outcomes.recorded.size).toBe(0);
+  });
+
+  it("resumes after a restart without running any agent again, and acts once", async () => {
+    const { runner, restarted, agentCalls, outcomes } = setup();
+    await runner.start("r", sample("risk"), EXCEPTION);
+    const before = agentCalls().length;
+    const after = restarted();
+    await expect(after.decide("r", { decision: "approve", comment: null, reviewer: "Reviewer" })).rejects.toThrow(/comment/);
+    const result = await after.decide("r", { decision: "approve", comment: "Due diligence complete", reviewer: "Reviewer" });
+    expect(result.outcome).toMatchObject({ exitReason: "human_approved", decidedBy: "human" });
+    expect(agentCalls()).toHaveLength(before);
+    expect(outcomes.recorded.size).toBe(1);
+    await expect(after.decide("r", { decision: "reject", comment: "Changed my mind", reviewer: "Reviewer" })).rejects.toThrow(/not waiting/);
+  });
+
+  it("refuses a duplicate review id and a decision on an unknown review", async () => {
+    const { runner } = setup();
+    await runner.start("r", sample("clean"), APPROVAL);
+    await expect(runner.start("r", sample("clean"), APPROVAL)).rejects.toThrow(/already exists/);
+    await expect(runner.decide("none", { decision: "approve", comment: null, reviewer: "A" })).rejects.toThrow(/not waiting/);
+  });
+});
