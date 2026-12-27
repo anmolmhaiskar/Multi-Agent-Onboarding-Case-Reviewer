@@ -1,0 +1,15 @@
+# Everything here stays out of the images and does not trigger a rebuild.
+.git
+.env
+.env.*
+**/node_modules
+**/dist
+**/coverage
+**/test
+**/.langgraph_api
+**/.DS_Store
+**/*.md
+**/Dockerfile
+docker-compose.yml
+.dockerignore
+.gitignore

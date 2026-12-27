@@ -564,7 +564,11 @@ Only technical people use LangSmith, so the dashboard has no link to it. The id 
 | [tsconfig.base.json](../tsconfig.base.json) | Strict TypeScript rules for the whole project |
 | [apps/api/tsconfig.json](../apps/api/tsconfig.json), [packages/contracts/tsconfig.json](../packages/contracts/tsconfig.json) | Use those rules in each part |
 | [vite.config.ts](../apps/web/vite.config.ts) | Settings for building the dashboard |
-| [docker-compose.yml](../docker-compose.yml) | Starts Postgres on your computer |
+| [docker-compose.yml](../docker-compose.yml) | Starts Postgres, sets up the tables, then starts the API and the dashboard |
+| [api/Dockerfile](../apps/api/Dockerfile) | Builds the API image. Packages are installed before the code is copied, so a code change does not install them again |
+| [web/Dockerfile](../apps/web/Dockerfile) | Builds the dashboard, then keeps only the finished files and nginx |
+| [nginx.conf](../apps/web/nginx.conf) | Serves the dashboard and passes `/api` on to the API, including the live stream |
+| [.dockerignore](../.dockerignore) | Files that must not enter an image, such as `.env` |
 | [.env.example](../.env.example) | Shows which settings you need. Copy it to `.env` |
 | [.gitignore](../.gitignore) | Files that Git must not save, such as `.env` with your secret key |
 

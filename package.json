@@ -16,7 +16,8 @@
     "review": "pnpm --silent --filter @onboarding/api review",
     "evaluate": "pnpm --silent --filter @onboarding/api evaluate",
     "test:db": "pnpm --filter @onboarding/api test:db",
-    "db:up": "docker compose up -d --wait",
+    "docker:up": "docker compose up --build",
+    "db:up": "docker compose up -d --wait postgres",
     "db:setup": "pnpm db:up && pnpm --silent --filter @onboarding/api db:setup",
     "db:down": "docker compose down"
   },

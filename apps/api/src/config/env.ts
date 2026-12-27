@@ -52,6 +52,11 @@ export function portFromEnv(source: NodeJS.ProcessEnv): number {
   return port.data;
 }
 
+/** Only this computer by default, because there is no login. A container must listen on all its addresses to be reached. */
+export function hostFromEnv(source: NodeJS.ProcessEnv): string {
+  return source["HOST"] || "127.0.0.1";
+}
+
 export function databaseUrlFromEnv(source: NodeJS.ProcessEnv): string {
   const url = z.url({ protocol: /^postgres(ql)?$/ }).safeParse(source["DATABASE_URL"]);
   if (!url.success) throw new Error("Check your .env file: DATABASE_URL");

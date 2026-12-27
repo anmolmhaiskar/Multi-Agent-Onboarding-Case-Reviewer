@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { pino } from "pino";
-import { approvalTtlFromEnv, databaseUrlFromEnv, loadEnvFile, mockDelayFromEnv, modelFromEnv, portFromEnv, tracingFromEnv } from "./config/env.ts";
+import { approvalTtlFromEnv, databaseUrlFromEnv, hostFromEnv, loadEnvFile, mockDelayFromEnv, modelFromEnv, portFromEnv, tracingFromEnv } from "./config/env.ts";
 import { connect } from "./db/client.ts";
 import { ReviewHub } from "./events/review-hub.ts";
 import { createApp } from "./http/app.ts";
@@ -41,8 +41,8 @@ try {
 
 const expiry = setInterval(() => service.expireOverdue().catch(() => logger.warn("could not check for expired reviews")), EXPIRY_CHECK_MS);
 
-// Local only. There is no login yet, so other computers must not reach it.
-const server = app.listen(portFromEnv(process.env), "127.0.0.1", (error) => {
+// Local only by default. There is no login yet, so other computers must not reach it.
+const server = app.listen(portFromEnv(process.env), hostFromEnv(process.env), (error) => {
   if (error) {
     logger.fatal({ reason: error.message }, "could not start");
     process.exit(1);

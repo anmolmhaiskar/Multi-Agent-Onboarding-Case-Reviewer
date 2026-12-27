@@ -8,7 +8,15 @@ A team of AI agents reviews a synthetic bank onboarding case and recommends an o
 
 ## Setup
 
-You need Node 24, pnpm and Docker.
+**With Docker only.** This builds and starts the dashboard, the API and the database, and loads the sample cases:
+
+```bash
+docker compose up --build    # open http://127.0.0.1:8080
+```
+
+Both ways use the same database, and only one API may run at a time. Stop one before you start the other.
+
+**For development.** You need Node 24, pnpm and Docker:
 
 ```bash
 pnpm install
@@ -42,38 +50,9 @@ To use real models, set `MODEL_MODE=openai` and `OPENAI_API_KEY` in `.env`.
 
 ## Monitoring and tracing
 
-**Without any account**, the Monitoring page shows the workflow graph, how often each step ran, was retried or failed, and the latest failures. It reads our own database.
+The Monitoring page shows the workflow graph, how often each step ran, was retried or failed, and the latest failures. It reads our own database and needs no account.
 
-**With LangSmith**, every review can be inspected in full detail. It is off by default. To switch it on, create a key at https://smith.langchain.com and set this in `.env`:
-
-```
-LANGSMITH_TRACING=true
-LANGSMITH_API_KEY=your-key
-```
-
-Accounts outside the US also need `LANGSMITH_ENDPOINT`. Restart the app after a change.
-
-The dashboard does not mention or link to LangSmith, because its technical details do not help a reviewer. An engineer opens the project on the LangSmith website and finds a review by its id: it is the last part of the address of the review page, and is saved as `review_id` in each trace.
-
-```
-Onboarding review                  one trace for each review
-  Review workflow                  every step of the LangGraph graph
-    Watchlist screening
-    Risk Agent                     red if the agent gave up
-      Attempt 1                    red, with the rejected answer or the provider error
-      Attempt 2
-```
-
-| What went wrong | Where to see it in LangSmith |
-|---|---|
-| An agent failed, or its answer was rejected | Filter by "Error". The app handles these failures, so they are marked as errors on purpose |
-| The provider was down, slow or refused the key | The failed attempt, with the kind of error |
-| The whole review failed | The top of the trace, with the reason |
-| A request failed, or the server had an unexpected error | Filter by the tag `application-error` |
-
-A review and the later decision of a person share one thread. If LangSmith is slow or down, reviews continue as normal.
-
-`pnpm studio` starts a local server and prints the Studio address. It needs a LangSmith account, and Chrome works best. It uses the AI chosen in `.env` and does not write to our database.
+Optional [LangSmith tracing](docs/LANGSMITH.md) shows every attempt of every agent to an engineer. It is off by default.
 
 ## Architecture
 
@@ -85,6 +64,14 @@ React dashboard --HTTP--> Express API --> ReviewService --> LangGraph workflow -
                                               +--> PostgreSQL <--+
                                          reviews, steps, events, checkpoints
 ```
+
+In Docker, the frontend and the backend are separate images. Only the `web` container is open to the browser, and it passes `/api` on to the `api` container:
+
+```
+browser --> web (nginx, port 8080) --/api--> api (Node) --> postgres
+```
+
+The two sides share only `packages/contracts`.
 
 | Part | Contents |
 |---|---|
@@ -100,7 +87,7 @@ React dashboard --HTTP--> Express API --> ReviewService --> LangGraph workflow -
 - **Worker threads:** comparing a name with 50,000 synthetic watchlist names is heavy CPU work, so it runs outside the main thread. Model calls only wait for the network, so they stay async.
 - **Web app:** server data lives in one query cache (TanStack Query), which the live stream updates. A small Zustand store holds what pages share but the server does not own: the search, your name and the default mode. Each page loads only when opened.
 
-The [code guide](docs/CODE_GUIDE.md) explains every file.
+The [design decisions](docs/DECISIONS.md) explain why it is built this way, and the [code guide](docs/CODE_GUIDE.md) explains every file.
 
 ## Agent responsibilities
 
@@ -176,7 +163,7 @@ The dashboard uses plain words, such as "Risk check" for the Risk Agent, and sho
 - **Secrets:** the API key stays on the server and `.env` is ignored by Git.
 - **Input:** Zod validates every request, and the size of requests is limited.
 - **Tracing sends data out:** LangSmith receives the case data, prompts and answers. It is off by default and must be used only with synthetic data.
-- **Local only:** the servers and the database listen on 127.0.0.1. Do not expose the app before adding login.
+- **Local only:** the dashboard, the API and the database can be reached only from this computer. In Docker, the API has no open port at all. Do not expose the app before adding login.
 
 ## How it would be productionised
 
