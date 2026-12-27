@@ -333,6 +333,7 @@ We write each schema once with Zod and get two things from it: a check while the
 | `list` | Returns recent reviews |
 | `detail` | Collects one review for the dashboard |
 | `listCases`, `addCase` | Reads and adds customers |
+| `caseReviews` | Lists every review of one customer |
 
 [review-dispatcher.ts](../apps/api/src/services/review-dispatcher.ts) controls how many reviews run together: five at a time, with 50 waiting. If more arrive, the API answers "busy". This protects the server and the AI provider.
 
@@ -450,6 +451,7 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 |---|---|
 | `GET /api/health`, `GET /api/info` | Is the server well? Is the AI simulated? |
 | `GET /api/cases`, `POST /api/cases` | List or add customers |
+| `GET /api/cases/:caseId/reviews` | Every review of one customer |
 | `POST /api/reviews` | Start a review. Answers at once |
 | `GET /api/reviews/:id` | Everything about one review |
 | `GET /api/reviews/:id/stream` | The live stream |
@@ -477,14 +479,14 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | [queries.ts](../apps/web/src/lib/queries.ts) | Says how long loaded data stays fresh |
 | [format.ts](../apps/web/src/lib/format.ts) | Dates, amounts and names as text |
 | [ui.tsx](../apps/web/src/components/ui.tsx) | Buttons, labels, icons and error boxes |
-| [cases-page.tsx](../apps/web/src/features/cases/cases-page.tsx), [case-panel.tsx](../apps/web/src/features/cases/case-panel.tsx) | The case list, one case and the start button |
+| [cases-page.tsx](../apps/web/src/features/cases/cases-page.tsx), [case-panel.tsx](../apps/web/src/features/cases/case-panel.tsx) | The case list, one case, its earlier reviews and the start button |
 | [new-case-dialog.tsx](../apps/web/src/features/cases/new-case-dialog.tsx) | Add a case from text or a file |
 | [review-page.tsx](../apps/web/src/features/reviews/review-page.tsx) | Puts the review screen together |
 | [use-review.ts](../apps/web/src/features/reviews/use-review.ts) | Loads a review and listens to the live stream |
 | [review-model.ts](../apps/web/src/features/reviews/review-model.ts) | Works out what to show from saved data. No React here, so it is easy to test |
 | [agent-pipeline.tsx](../apps/web/src/features/reviews/agent-pipeline.tsx), [step-detail.tsx](../apps/web/src/features/reviews/step-detail.tsx) | The list of steps, and the details of one step |
 | [outcome-card.tsx](../apps/web/src/features/reviews/outcome-card.tsx) | The AI's advice, the final decision and the form for a person |
-| [activity.tsx](../apps/web/src/features/reviews/activity.tsx) | Messages between agents and the execution log |
+| [agent-messages.tsx](../apps/web/src/features/reviews/agent-messages.tsx) | The messages between agents |
 
 **Where is the state?** Data from the server is kept in one place, the TanStack Query cache. The live stream updates that same place. Only small things, such as the text you are typing, live inside a component.
 

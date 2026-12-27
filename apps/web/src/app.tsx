@@ -42,7 +42,7 @@ function Header({ onAdd }: { onAdd: () => void }) {
       </Link>
       <div className="flex items-center gap-2 rounded-[1.6rem] bg-white p-2 sm:pl-4 shadow-[0_12px_40px_rgb(27_17_71/9%)] sm:gap-3">
         <Pill tone="quiet">Synthetic data only</Pill>
-        {info && <Pill tone={info.modelMode === "mock" ? "warn" : "good"}>{info.modelMode === "mock" ? "Simulated AI" : "Live AI"}</Pill>}
+        {info?.modelMode === "mock" && <Pill tone="warn">Simulated AI</Pill>}
         <PrimaryButton type="button" onClick={onAdd} className="px-4! py-2! text-sm sm:px-5!">New case</PrimaryButton>
       </div>
     </header>

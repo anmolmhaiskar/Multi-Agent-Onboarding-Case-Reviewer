@@ -22,7 +22,7 @@ export function AgentPipeline({ review, selected, onSelect }: { review: ReviewDe
   return (
     <section aria-labelledby="pipeline" className="card p-4">
       <h2 id="pipeline" className="mb-3 px-1 font-bold">Agent pipeline</h2>
-      <ol className="grid gap-2">
+      <ol className="grid grid-cols-1 gap-2">
         {STAGES.map((stage) => {
           const record = stepOf(review, stage.step);
           return <Stage key={stage.step} stage={stage} status={stageStatus(review, stage)} durationMs={record?.durationMs ?? null} attempts={record?.attempts.length ?? 0} selected={selected === stage.step} onSelect={onSelect} />;

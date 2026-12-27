@@ -3,10 +3,10 @@ import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { ErrorNote, Icon, Loading, ReviewPill } from "../../components/ui.tsx";
 import { formatDuration } from "../../lib/format.ts";
-import { ActivityLog, AgentMessages } from "./activity.tsx";
+import { AgentMessages } from "./agent-messages.tsx";
 import { AgentPipeline } from "./agent-pipeline.tsx";
 import { OutcomeCard } from "./outcome-card.tsx";
-import { defaultStage, isFinished, totalTokens, workingTime } from "./review-model.ts";
+import { defaultStage, isFinished, workingTime } from "./review-model.ts";
 import { StepDetail } from "./step-detail.tsx";
 import { useReview } from "./use-review.ts";
 
@@ -29,9 +29,8 @@ export default function ReviewPage({ id }: { id: string }) {
           {(review.recommendation || isFinished(review.status)) && <div className="min-w-0 max-lg:order-1"><OutcomeCard review={review} /></div>}
           <div className="min-w-0 max-lg:order-3"><StepDetail review={review} step={selected} /></div>
         </div>
-        <div className="grid min-w-0 gap-5 max-lg:order-4 lg:max-xl:col-start-2">
+        <div className="min-w-0 max-lg:order-4 lg:max-xl:col-start-2">
           <AgentMessages review={review} />
-          <ActivityLog events={review.events} />
         </div>
       </div>
     </>
@@ -41,7 +40,6 @@ export default function ReviewPage({ id }: { id: string }) {
 function ReviewHeader({ review }: { review: ReviewDetail }) {
   const { caseSnapshot: c } = review;
   const time = workingTime(review);
-  const tokens = totalTokens(review);
   return (
     <section className="card mb-5 flex flex-wrap items-center justify-between gap-x-8 gap-y-4 p-5 sm:px-7">
       <div className="min-w-0">
@@ -55,7 +53,6 @@ function ReviewHeader({ review }: { review: ReviewDetail }) {
       <dl className="flex flex-wrap gap-3">
         <Metric label="Who decides" value={review.mode === "human_approval_required" ? "Always a person" : "Person on exception"} />
         {time && <Metric label="Agent time" value={time.to === null ? <Ticking from={time.from} /> : formatDuration(time.to - time.from)} />}
-        {tokens > 0 && <Metric label="Tokens" value={tokens.toLocaleString("en-GB")} />}
       </dl>
     </section>
   );

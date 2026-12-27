@@ -5,7 +5,7 @@ import { Link, useLocation } from "wouter";
 import { ErrorNote, Icon, Pill, PrimaryButton, ReviewPill, type Tone } from "../../components/ui.tsx";
 import { api } from "../../lib/api.ts";
 import { formatAmount, formatDate, formatMoment, humanise } from "../../lib/format.ts";
-import { casesQuery, infoQuery } from "../../lib/queries.ts";
+import { caseReviewsQuery, casesQuery, infoQuery } from "../../lib/queries.ts";
 
 export function CasePanel({ item: { case: c, latestReview } }: { item: CaseListItem }) {
   const active = latestReview !== null && ["queued", "running", "awaiting_approval"].includes(latestReview.status);
@@ -18,14 +18,37 @@ export function CasePanel({ item: { case: c, latestReview } }: { item: CaseListI
         {latestReview && (
           <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
             <ReviewPill {...latestReview} />
-            <Link href={`/reviews/${latestReview.id}`} className="font-semibold text-brand underline underline-offset-2">{active ? "Open the current review" : "See the last review"}</Link>
-            <span className="text-soft">{formatMoment(latestReview.createdAt)}</span>
+            {active && <Link href={`/reviews/${latestReview.id}`} className="font-semibold text-brand underline underline-offset-2">Open the current review</Link>}
           </p>
         )}
       </header>
       {!active && <StartReview caseId={c.id} again={latestReview !== null} />}
+      {latestReview && <ReviewHistory caseId={c.id} />}
       <CaseFacts data={c} />
     </article>
+  );
+}
+
+/** Every review of this case stays available, not only the last one. */
+function ReviewHistory({ caseId }: { caseId: string }) {
+  const { data: reviews, error, refetch } = useQuery(caseReviewsQuery(caseId));
+  return (
+    <section aria-labelledby="history" className="border-b border-line p-5 sm:p-6">
+      <h3 id="history" className="mb-2 font-bold">Reviews of this case{reviews ? ` (${reviews.length})` : ""}</h3>
+      {error && !reviews && <ErrorNote error={error} onRetry={() => void refetch()} />}
+      {!error && !reviews && <p role="status" className="text-sm text-soft">Loading the reviews…</p>}
+      <ul className="grid max-h-80 gap-2 overflow-y-auto empty:hidden">
+        {reviews?.map((r) => (
+          <li key={r.id}>
+            <Link href={`/reviews/${r.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-mist px-4 py-3 text-sm transition hover:bg-info-bg">
+              <span className="font-semibold">{formatMoment(r.createdAt)}</span>
+              <span className="text-soft">{MODES.find((m) => m.value === r.mode)?.title}</span>
+              <span className="ml-auto flex items-center gap-3"><ReviewPill {...r} /><span className="font-semibold text-brand">See details</span></span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

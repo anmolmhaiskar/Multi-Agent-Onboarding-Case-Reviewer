@@ -16,5 +16,11 @@ export const casesQuery = queryOptions({
   // The list refreshes by itself only while some review is running.
   refetchInterval: ({ state }) => (state.data?.some((c) => c.latestReview && ACTIVE.has(c.latestReview.status)) ? 3_000 : false),
 });
+/** Its key starts with "cases", so refreshing the case list refreshes the history too. */
+export const caseReviewsQuery = (caseId: string) => queryOptions({
+  queryKey: ["cases", caseId, "reviews"],
+  queryFn: ({ signal }) => api.caseReviews(caseId, signal),
+  refetchInterval: ({ state }) => (state.data?.some((r) => ACTIVE.has(r.status)) ? 3_000 : false),
+});
 /** The live stream keeps this up to date, so it never becomes stale by age. */
 export const reviewQuery = (id: string) => queryOptions({ queryKey: ["review", id], queryFn: ({ signal }) => api.review(id, signal), staleTime: Infinity });

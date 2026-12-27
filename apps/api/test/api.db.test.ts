@@ -113,6 +113,22 @@ describe("requests", () => {
     expect(a.body.reviewId).toBe(b.body.reviewId);
   });
 
+  it("lists every review of a case, newest first, and keeps the details of old ones", async () => {
+    const { start, base } = await startApi();
+    const ids: string[] = [];
+    for (const simulateFailure of [{ agent: "risk", kind: "outage" } as const, null]) {
+      const { body } = await start("clean", { simulateFailure });
+      await readStream(`${base}/reviews/${body.reviewId}/stream`);
+      ids.push(body.reviewId);
+    }
+    const history = await (await fetch(`${base}/cases/clean/reviews`)).json();
+    expect(history).toMatchObject([{ id: ids[1], status: "completed", mode: EXCEPTION }, { id: ids[0], status: "failed" }]);
+    const oldest = (await (await fetch(`${base}/reviews/${ids[0]}`)).json()) as ReviewDetail;
+    expect(oldest.steps.length).toBeGreaterThan(0);
+    expect(await (await fetch(`${base}/cases/risk/reviews`)).json()).toEqual([]);
+    expect((await fetch(`${base}/cases/nope/reviews`)).status).toBe(404);
+  });
+
   it("says when it is too busy, and creates nothing", async () => {
     const { start, base } = await startApi({ concurrency: 1, maxWaiting: 0, delayMs: 30 });
     expect((await start("clean")).status).toBe(503);

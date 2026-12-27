@@ -25,6 +25,15 @@ export interface CaseListItem {
   latestReview: { id: string; status: ReviewStatus; outcome: ReviewOutcome | null; createdAt: string } | null;
 }
 
+/** One line in the review history of a case. */
+export interface ReviewSummary {
+  id: string;
+  mode: AutonomyMode;
+  status: ReviewStatus;
+  outcome: ReviewOutcome | null;
+  createdAt: string;
+}
+
 export type SavedEvent = TraceEvent & { id: number };
 
 /** One review, complete enough to draw the whole screen after a page reload. */

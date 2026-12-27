@@ -50,6 +50,7 @@ export function createApp({ service, dispatcher, hub, logger, info, mockDelayMs,
 
   app.get("/api/cases", async (_req, res) => void res.json(await service.listCases()));
   app.post("/api/cases", async (req, res) => void res.status(201).json(await service.addCase(OnboardingCaseSchema.parse(req.body))));
+  app.get("/api/cases/:caseId/reviews", async (req, res) => void res.json(await service.caseReviews(req.params.caseId)));
 
   app.post("/api/reviews", async (req, res) => {
     const { caseId, mode, simulateFailure } = StartReviewSchema.parse(req.body);

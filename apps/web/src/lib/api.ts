@@ -1,4 +1,4 @@
-import type { ApiError, AppInfo, CaseListItem, HumanDecision, OnboardingCase, ReviewDetail, StartedReview, StartReview } from "@onboarding/contracts";
+import type { ApiError, AppInfo, CaseListItem, HumanDecision, OnboardingCase, ReviewDetail, ReviewSummary, StartedReview, StartReview } from "@onboarding/contracts";
 
 /** Any failed request, with a message that can be shown as it is. */
 export class RequestFailed extends Error {
@@ -34,6 +34,7 @@ async function request<T>(path: string, options: { signal?: AbortSignal; body?: 
 export const api = {
   info: (signal?: AbortSignal) => request<AppInfo>("/info", signal ? { signal } : {}),
   cases: (signal?: AbortSignal) => request<CaseListItem[]>("/cases", signal ? { signal } : {}),
+  caseReviews: (caseId: string, signal?: AbortSignal) => request<ReviewSummary[]>(`/cases/${encodeURIComponent(caseId)}/reviews`, signal ? { signal } : {}),
   addCase: (body: unknown) => request<OnboardingCase>("/cases", { body }),
   startReview: (body: StartReview) => request<StartedReview>("/reviews", { body }),
   review: (id: string, signal?: AbortSignal) => request<ReviewDetail>(`/reviews/${encodeURIComponent(id)}`, signal ? { signal } : {}),

@@ -1,6 +1,6 @@
 import type { ReviewDetail, SavedEvent, StepRecord } from "@onboarding/contracts";
 import { describe, expect, it } from "vitest";
-import { agentMessages, applyMessage, commentNeeded, defaultStage, describeFinding, STAGES, stageStatus, workingTime } from "../src/features/reviews/review-model.ts";
+import { agentMessages, applyMessage, commentNeeded, defaultStage, describeFinding, failureReason, STAGES, stageStatus, workingTime } from "../src/features/reviews/review-model.ts";
 
 const at = (second: number) => new Date(Date.UTC(2026, 11, 1, 10, 0, second)).toISOString();
 let nextId = 1;
@@ -65,6 +65,15 @@ describe("what a reviewer reads", () => {
     expect(agentMessages(full).map((m) => `${m.from}>${m.to}: ${m.text}`)).toEqual([
       "Supervisor>Document: D", "Supervisor>Identity: I", "Supervisor>Risk: R", "Document>Supervisor: I could not complete my task.", "Risk>Supervisor: One flag.",
     ]);
+  });
+
+  it("explains a failure without repeating the provider's own error text", () => {
+    const failed = review({
+      status: "failed",
+      outcome: { status: "failed", exitReason: "agent_failed", decidedBy: null, finalDecision: null, message: "risk: 404 model some-model not found" },
+      steps: [step("risk", null, { status: "failed", error: { code: "unavailable", message: "404 model some-model not found" } })],
+    });
+    expect(failureReason(failed)).toBe("Risk Agent: The AI service could not be reached.");
   });
 
   it("does not count waiting for a person as agent time", () => {

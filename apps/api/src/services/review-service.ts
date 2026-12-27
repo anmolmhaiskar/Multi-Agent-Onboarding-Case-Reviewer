@@ -1,6 +1,6 @@
 import {
   HumanDecisionSchema, OnboardingCaseSchema,
-  type AutonomyMode, type CaseListItem, type HumanDecision, type OnboardingCase, type ReviewDetail, type ReviewMessage, type ReviewStatus, type StepRecord,
+  type AutonomyMode, type CaseListItem, type HumanDecision, type OnboardingCase, type ReviewDetail, type ReviewMessage, type ReviewStatus, type ReviewSummary, type StepRecord,
 } from "@onboarding/contracts";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
@@ -188,6 +188,17 @@ export class ReviewService {
     ]);
     const byCase = new Map(latest.map(({ caseId, createdAt, ...review }) => [caseId, { ...review, createdAt: createdAt.toISOString() }]));
     return rows.map(({ id, payload }) => ({ case: payload, latestReview: byCase.get(id) ?? null }));
+  }
+
+  /** Every review of one case, newest first. */
+  async caseReviews(caseId: string): Promise<ReviewSummary[]> {
+    const [[found], rows] = await Promise.all([
+      this.#db.select({ id: cases.id }).from(cases).where(eq(cases.id, caseId)),
+      this.#db.select({ id: reviews.id, mode: reviews.mode, status: reviews.status, outcome: reviews.outcome, createdAt: reviews.createdAt })
+        .from(reviews).where(eq(reviews.caseId, caseId)).orderBy(desc(reviews.createdAt)),
+    ]);
+    if (!found) throw new NotFoundError(`There is no case "${caseId}".`);
+    return rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }));
   }
 
   async addCase(payload: OnboardingCase): Promise<OnboardingCase> {

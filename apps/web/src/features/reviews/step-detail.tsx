@@ -1,16 +1,15 @@
-import type { Attempt, CheckResult, Evidence, ReviewDetail, Severity, SpecialistName, StepName } from "@onboarding/contracts";
+import type { CheckResult, Evidence, ReviewDetail, Severity, SpecialistName, StepName } from "@onboarding/contracts";
 import type { ReactNode } from "react";
 import { Icon, Pill, type Tone } from "../../components/ui.tsx";
 import { formatDuration, humanise } from "../../lib/format.ts";
 import { StagePill } from "./agent-pipeline.tsx";
-import { describeFinding, outputOf, STAGES, stageStatus, stepOf } from "./review-model.ts";
+import { describeFinding, FAILURE_TEXT, outputOf, STAGES, stageStatus, stepOf } from "./review-model.ts";
 
 /** What one step was asked, what it found and how it got there. */
 export function StepDetail({ review, step }: { review: ReviewDetail; step: StepName }) {
   const stage = STAGES.find((s) => s.step === step)!;
   const record = stepOf(review, step);
   const status = stageStatus(review, stage);
-  const model = record?.attempts.at(-1)?.model;
   return (
     <section aria-labelledby="step-title" className="card overflow-hidden">
       <header className="flex items-start gap-4 border-b border-line p-5 sm:px-6">
@@ -18,14 +17,13 @@ export function StepDetail({ review, step }: { review: ReviewDetail; step: StepN
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><h2 id="step-title" className="text-lg font-bold">{stage.title}</h2><StagePill status={status} /></div>
           <p className="text-soft">{stage.goal}</p>
-          {record && <p className="mt-1 text-xs text-soft">{[model ? `Model ${model}` : stage.agent ? null : "No AI is used here", record.promptVersion && `prompt ${record.promptVersion}`, formatDuration(record.durationMs)].filter(Boolean).join(" · ")}</p>}
+          {record && <p className="mt-1 text-xs text-soft">{stage.agent ? "" : "No AI is used here. "}Took {formatDuration(record.durationMs)}</p>}
         </div>
       </header>
       <div className="grid gap-6 p-5 sm:p-6">
         {!record && <p className="text-soft">{status === "running" || status === "retrying" ? "Working on it now. The result appears here as soon as it is saved." : status === "waiting" ? "This step has not started yet." : status === "failed" ? "This step was interrupted before it could save a result." : "This step did not run, because the review stopped earlier."}</p>}
-        {record?.error && <div role="alert" className="rounded-2xl bg-bad-bg p-4 text-bad"><p className="font-semibold">This step failed, so nothing it said was used.</p><p className="text-sm break-words">{record.error.message}</p></div>}
+        {record?.error && <div role="alert" className="rounded-2xl bg-bad-bg p-4 text-bad"><p className="font-semibold">This step failed, so nothing it said was used.</p><p className="text-sm break-words">{FAILURE_TEXT[record.error.code]}</p></div>}
         <StepBody review={review} step={step} />
-        {record && record.attempts.some((a) => a.result !== "accepted") && <Attempts attempts={record.attempts} />}
       </div>
     </section>
   );
@@ -147,22 +145,3 @@ const SeverityPill = ({ severity }: { severity: Severity }) => <Pill tone={SEVER
 const Part = ({ title, children }: { title: string; children: ReactNode }) => <section><h3 className="mb-2 font-bold">{title}</h3>{children}</section>;
 export const Bullets = ({ items }: { items: readonly string[] }) => <ul className="grid list-disc gap-1 pl-5 marker:text-violet">{items.map((item, i) => <li key={i} className="break-words">{item}</li>)}</ul>;
 const Task = ({ objective, focusPoints }: { objective: string; focusPoints: string[] }) => <div className="rounded-2xl bg-mist p-4"><p>{objective}</p>{focusPoints.length > 0 && <div className="mt-2 text-sm"><Bullets items={focusPoints} /></div>}</div>;
-
-const RESULTS = { accepted: { tone: "good", text: "Accepted" }, rejected: { tone: "bad", text: "Answer rejected" }, error: { tone: "bad", text: "No answer" } } as const;
-
-/** Failed tries are shown openly, so a reviewer can judge how reliable the result is. */
-function Attempts({ attempts }: { attempts: Attempt[] }) {
-  return (
-    <Part title="Tries">
-      <ol className="grid gap-3">
-        {attempts.map((a) => (
-          <li key={a.attempt} className="rounded-2xl border border-line p-4">
-            <div className="flex flex-wrap items-center gap-2"><span className="font-semibold">Try {a.attempt}</span><Pill tone={RESULTS[a.result].tone}>{RESULTS[a.result].text}</Pill><span className="text-xs text-soft">{[a.model, formatDuration(a.durationMs)].filter(Boolean).join(" · ")}</span></div>
-            {a.reasons.length > 0 && <div className="mt-2 text-sm"><Bullets items={a.reasons} /></div>}
-            {a.rejectedAnswer && <details className="mt-2 text-sm"><summary className="font-semibold">Show the rejected answer</summary><pre className="mt-2 max-h-60 overflow-auto rounded-xl bg-mist p-3 text-xs whitespace-pre-wrap">{a.rejectedAnswer}</pre></details>}
-          </li>
-        ))}
-      </ol>
-    </Part>
-  );
-}

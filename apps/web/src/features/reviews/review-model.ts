@@ -1,5 +1,5 @@
 import type {
-  AgentName, CheckResult, DelegateSpecialists, DocumentAssessment, IdentityAssessment, PolicyOutcome, Recommendation, ReviewDetail, ReviewReports, ReviewStatus,
+  AgentErrorCode, AgentName, CheckResult, DelegateSpecialists, DocumentAssessment, IdentityAssessment, PolicyOutcome, Recommendation, ReviewDetail, ReviewReports, ReviewStatus,
   RiskAssessment, SpecialistName, StepName, StepRecord, StreamMessage,
 } from "@onboarding/contracts";
 import type { IconName } from "../../components/ui.tsx";
@@ -128,7 +128,27 @@ export function workingTime(review: ReviewDetail): { from: number; to: number | 
   return { from: Date.parse(first.at), to: end ? Date.parse(end.at) : null };
 }
 
-export const totalTokens = (review: ReviewDetail) => review.steps.flatMap((s) => s.attempts).reduce((sum, a) => sum + a.inputTokens + a.outputTokens, 0);
+/** Plain reasons. The original error text can name the AI model or provider, so the screen never shows it. */
+export const FAILURE_TEXT: Record<AgentErrorCode, string> = {
+  timeout: "The AI took too long to answer.",
+  rate_limited: "The AI service was too busy.",
+  unavailable: "The AI service could not be reached.",
+  auth: "The AI service refused the connection. Ask an administrator to check the settings.",
+  refused: "The AI declined to answer.",
+  invalid_output: "The AI gave answers that did not pass our checks.",
+  time_limit: "The time limit was reached.",
+  internal: "Something went wrong inside the application.",
+};
+
+export function failureReason(review: ReviewDetail): string {
+  const failed = STAGES.flatMap((stage) => {
+    const error = stepOf(review, stage.step)?.error;
+    return error ? [`${stage.title}: ${FAILURE_TEXT[error.code]}`] : [];
+  });
+  if (failed.length > 0) return failed.join(" ");
+  if (review.outcome?.status !== "failed") return "";
+  return review.outcome.exitReason === "time_limit" ? FAILURE_TEXT.time_limit : review.outcome.message;
+}
 
 /** The same rule the server applies. It is repeated here only to guide the user before sending. */
 export const commentNeeded = (decision: "approve" | "reject" | "return", recommendation: Recommendation | null) => decision === "return" || decision !== recommendation?.decision;

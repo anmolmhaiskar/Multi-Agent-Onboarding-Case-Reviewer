@@ -96,6 +96,8 @@ coded checks -> supervisor -> document + identity + risk (in parallel) -> superv
 
 The system never rejects a customer by itself.
 
+The dashboard shows what a reviewer needs. Model names, token counts, rejected answers and the technical event log are saved for audit, and `pnpm review --show <id> --details` prints them.
+
 ## Assumptions
 
 - Document details are already extracted. The app does not read files or check authenticity.
@@ -106,7 +108,8 @@ The system never rejects a customer by itself.
 
 - Select, paste or upload a case
 - Five agents with typed contracts, a supervisor and parallel work
-- Live progress, agent messages, evidence, rejected answers and execution log
+- Live progress, agent messages, evidence and the status and time of each step
+- History of every review of a case, each with its full details
 - Recommendation with reasons, shown separately from the final decision
 - Both autonomy modes, with approve, reject and return
 - Retries, backup model, time limits, crash recovery and approval expiry

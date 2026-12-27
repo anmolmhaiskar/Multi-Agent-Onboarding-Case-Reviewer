@@ -5,7 +5,7 @@ import { ErrorNote, Pill, PrimaryButton, type Tone } from "../../components/ui.t
 import { api } from "../../lib/api.ts";
 import { formatMoment } from "../../lib/format.ts";
 import { reviewQuery } from "../../lib/queries.ts";
-import { commentNeeded, describeFinding } from "./review-model.ts";
+import { commentNeeded, describeFinding, failureReason } from "./review-model.ts";
 import { Bullets } from "./step-detail.tsx";
 
 const ADVICE: Record<"approve" | "reject" | "refer_for_manual_review", { tone: Tone; text: string }> = {
@@ -37,7 +37,8 @@ export function OutcomeCard({ review }: { review: ReviewDetail }) {
   );
 }
 
-function FinalResult({ review: { status, outcome, decision } }: { review: ReviewDetail }) {
+function FinalResult({ review }: { review: ReviewDetail }) {
+  const { status, outcome, decision } = review;
   if (outcome?.status === "completed")
     return (
       <>
@@ -46,7 +47,7 @@ function FinalResult({ review: { status, outcome, decision } }: { review: Review
         <p className="mt-2 text-sm text-soft">The action is simulated. No real account was opened or refused.</p>
       </>
     );
-  if (outcome?.status === "failed") return <><p className="font-semibold">No decision was made, because the review failed.</p><p className="mt-1 break-words text-soft">{outcome.message}</p></>;
+  if (outcome?.status === "failed") return <><p className="font-semibold">No decision was made, because the review failed.</p><p className="mt-1 break-words text-soft">{failureReason(review)}</p></>;
   if (status === "expired") return <p className="font-semibold">No decision was made in time, so this review expired. Start a new review from the case.</p>;
   return <p className="text-soft">Not decided yet.</p>;
 }
