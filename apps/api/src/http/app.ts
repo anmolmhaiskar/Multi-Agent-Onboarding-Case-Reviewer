@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { HumanDecisionSchema, NameCheckSchema, OnboardingCaseSchema, StartReviewSchema, type AppInfo, type StartedReview, type TraceLink } from "@onboarding/contracts";
+import { HumanDecisionSchema, NameCheckSchema, OnboardingCaseSchema, StartReviewSchema, type AppInfo, type StartedReview } from "@onboarding/contracts";
 import compression from "compression";
 import express, { type Express, type Response } from "express";
 import helmet from "helmet";
@@ -8,7 +8,6 @@ import type { Logger } from "pino";
 import { z } from "zod";
 import type { ReviewHub } from "../events/review-hub.ts";
 import { failingMock } from "../llm/mock-model.ts";
-import { traceUrl } from "../observability/tracing.ts";
 import { ORIGINALS_DIR, originalFile } from "../original-documents.ts";
 import { DecisionError } from "../orchestration/review-runner.ts";
 import type { NameScreener } from "../screening/name-screener.ts";
@@ -90,9 +89,6 @@ export function createApp({ service, dispatcher, hub, insights, screener, logger
   app.get("/api/rules", async (_req, res) => void res.json(await insights.rules()));
   app.get("/api/screening", async (_req, res) => void res.json(await insights.screening()));
   app.post("/api/screening/check", async (req, res) => void res.json(await screener.screen(NameCheckSchema.parse(req.body).name)));
-  // Asked for only on a click, because LangSmith has to be contacted to know the address.
-  app.get("/api/tracing", async (_req, res) => void res.json({ url: await traceUrl() } satisfies TraceLink));
-  app.get("/api/reviews/:id/trace", async (req, res) => void res.json({ url: await traceUrl(req.params.id) } satisfies TraceLink));
   app.use("/api", () => {
     throw new NotFoundError("There is no such address.");
   });

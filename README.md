@@ -51,7 +51,9 @@ LANGSMITH_TRACING=true
 LANGSMITH_API_KEY=your-key
 ```
 
-Accounts outside the US also need `LANGSMITH_ENDPOINT`. Restart the app, and the Monitoring page gets links to LangSmith.
+Accounts outside the US also need `LANGSMITH_ENDPOINT`. Restart the app after a change.
+
+The dashboard does not mention or link to LangSmith, because its technical details do not help a reviewer. An engineer opens the project on the LangSmith website and finds a review by its id: it is the last part of the address of the review page, and is saved as `review_id` in each trace.
 
 ```
 Onboarding review                  one trace for each review
@@ -178,7 +180,9 @@ The dashboard uses plain words, such as "Risk check" for the Risk Agent, and sho
 
 ## How it would be productionised
 
-1. Add login, roles and a second approver for high-risk cases.
+This is the short version. The [future scope](docs/FUTURE_SCOPE.md) has the full plan, with roles and permissions, what exists today and when each part is worth adding.
+
+1. Add login, roles and a second approver for high-risk cases. Only technical roles and admins may open LangSmith.
 2. Move reviews to a durable queue with separate workers, and share live events between API copies.
 3. Connect real document extraction and a licensed screening provider.
 4. Agree data location, retention and encryption with the bank and the model provider.
@@ -207,5 +211,5 @@ Stages 2 and 3 are the two modes in this app. Any rise in errors should move the
 - PostgreSQL in Docker, Express and pnpm
 - Worker threads for CPU work, and an async, event-driven API that streams each step to the screen
 - No gateway or other scaling infrastructure, because the project should stay small and workable
-- LangSmith for observability
+- LangSmith for observability, for technical people only and not linked in the dashboard
 - The visual direction of the dashboard, with a sidebar and one page for each topic

@@ -5,8 +5,7 @@ import { persist } from "zustand/middleware";
 interface Preferences {
   reviewer: string;
   mode: AutonomyMode;
-  setReviewer: (reviewer: string) => void;
-  setMode: (mode: AutonomyMode) => void;
+  save: (changes: { reviewer?: string; mode?: AutonomyMode }) => void;
 }
 
 /**
@@ -18,8 +17,7 @@ export const usePreferences = create<Preferences>()(
     (set) => ({
       reviewer: "",
       mode: "human_review_on_exception",
-      setReviewer: (reviewer) => set({ reviewer }),
-      setMode: (mode) => set({ mode }),
+      save: (changes) => set(changes),
     }),
     { name: "preferences", partialize: ({ reviewer, mode }) => ({ reviewer, mode }) },
   ),

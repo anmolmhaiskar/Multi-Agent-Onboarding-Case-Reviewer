@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { gunzipSync, zstdDecompressSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { flushTraces, reportError, startTracing, traceUrl } from "../src/observability/tracing.ts";
+import { flushTraces, reportError, startTracing } from "../src/observability/tracing.ts";
 import { APPROVAL, EXCEPTION, sample, setup } from "./helpers.ts";
 
 interface Run { id: string; name: string; parent_run_id?: string; trace_id?: string; error?: string; outputs?: Record<string, unknown>; extra?: { metadata?: Record<string, unknown> }; session_name?: string }
@@ -97,7 +97,7 @@ describe("LangSmith tracing", () => {
     const { runner } = setup();
     expect((await runner.start(randomUUID(), sample("clean"), EXCEPTION)).status).toBe("completed");
     const started = performance.now();
-    expect((await Promise.all([flushTraces(), traceUrl(randomUUID())]))[1]).toBeNull();
-    expect(performance.now() - started).toBeLessThan(6_000);
+    await flushTraces();
+    expect(performance.now() - started).toBeLessThan(4_000);
   }, 10_000);
 });

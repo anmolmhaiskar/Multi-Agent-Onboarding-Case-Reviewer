@@ -43,12 +43,9 @@ export function QuietButton({ className = "", ...props }: ComponentProps<"button
   return <button {...props} className={`rounded-full border border-line bg-white px-5 py-2.5 font-semibold transition hover:border-brand hover:text-brand ${className}`} />;
 }
 
-export function PageTitle({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
+export function PageTitle({ title, text }: { title: string; text: string }) {
   return (
-    <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-      <div><h1 className="text-2xl font-semibold tracking-tight">{title}</h1><p className="text-soft">{text}</p></div>
-      {children}
-    </div>
+    <div className="mb-6"><h1 className="text-2xl font-semibold tracking-tight">{title}</h1><p className="text-soft">{text}</p></div>
   );
 }
 

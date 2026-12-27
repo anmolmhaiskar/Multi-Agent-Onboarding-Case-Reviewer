@@ -1,4 +1,4 @@
-import type { ApiError, AppInfo, CaseListItem, HumanDecision, Monitoring, NameCheck, OnboardingCase, ReviewDetail, ReviewSummary, RuleBook, ScreeningRow, StartedReview, StartReview, TraceLink } from "@onboarding/contracts";
+import type { ApiError, AppInfo, CaseListItem, HumanDecision, Monitoring, NameCheck, OnboardingCase, ReviewDetail, ReviewSummary, RuleBook, ScreeningRow, StartedReview, StartReview } from "@onboarding/contracts";
 
 /** Any failed request, with a message that can be shown as it is. */
 export class RequestFailed extends Error {
@@ -42,7 +42,5 @@ export const api = {
   screening: (signal?: AbortSignal) => request<ScreeningRow[]>("/screening", signal ? { signal } : {}),
   checkName: (name: string) => request<NameCheck>("/screening/check", { body: { name } }),
   rules: (signal?: AbortSignal) => request<RuleBook>("/rules", signal ? { signal } : {}),
-  projectTraces: () => request<TraceLink>("/tracing"),
-  reviewTrace: (id: string) => request<TraceLink>(`/reviews/${encodeURIComponent(id)}/trace`),
   decide: (id: string, body: HumanDecision) => request<ReviewDetail>(`/reviews/${encodeURIComponent(id)}/decision`, { body }),
 };

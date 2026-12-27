@@ -25,7 +25,7 @@ const dispatcher = new ReviewDispatcher(service);
 const { app, endStreams } = createApp({
   service, dispatcher, hub, screener, logger,
   insights: new Insights(connection.db),
-  info: { modelMode: model.mode, tracing: tracing !== null },
+  info: { modelMode: model.mode },
   mockDelayMs: mockDelayFromEnv(process.env),
   webRoot: fileURLToPath(new URL("../../web/dist", import.meta.url)),
 });

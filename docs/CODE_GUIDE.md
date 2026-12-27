@@ -464,7 +464,6 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | `POST /api/reviews/:id/decision` | A person's decision |
 | `GET /api/monitoring`, `GET /api/rules`, `GET /api/screening` | The data of these three pages |
 | `POST /api/screening/check` | Check one name |
-| `GET /api/tracing`, `GET /api/reviews/:id/trace` | The LangSmith address of the project, or of one review |
 
 ### 5.10 Screening in worker threads
 **Folder:** `apps/api/src/screening/`
@@ -483,10 +482,12 @@ A **trace** is a recording of one review: every step, what went in, what came ou
 
 | File | What it does |
 |---|---|
-| [tracing.ts](../apps/api/src/observability/tracing.ts) | Switches tracing on, records steps and finds the address of a trace |
+| [tracing.ts](../apps/api/src/observability/tracing.ts) | Switches tracing on and records steps |
 | [studio.ts](../apps/api/src/studio.ts), [langgraph.json](../apps/api/langgraph.json) | Let LangSmith Studio open our graph |
 
 LangGraph records its own steps. But our app **handles** failures: when an agent fails, `runAgent` returns a normal result that says "failed", so LangSmith would show it as a success. The function `traced` solves this. It marks the step as an error in LangSmith, and still gives our code the normal result.
+
+Only technical people use LangSmith, so the dashboard has no link to it. The id of a trace is the same as the id of its review.
 
 `traced` is used in `review-runner.ts` (the whole review), `run-agent.ts` (each agent and each attempt) and `name-screener.ts`. `reportError` records failed requests and other faults. When tracing is off, both do nothing extra.
 

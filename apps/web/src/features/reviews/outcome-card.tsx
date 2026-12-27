@@ -75,7 +75,7 @@ function DecisionForm({ review }: { review: ReviewDetail }) {
       onSubmit={(e) => {
         e.preventDefault();
         if (!decision) return;
-        usePreferences.getState().setReviewer(reviewer.trim());
+        usePreferences.getState().save({ reviewer: reviewer.trim() });
         send.mutate({ decision, comment: comment.trim() || null, reviewer: reviewer.trim() });
       }}
     >

@@ -21,7 +21,7 @@ async function startApi({ delayMs = 0, modelMode = "mock" as const, ...options }
   const hub = new ReviewHub();
   const service = new ReviewService({ db, checkpointer, model: new MockModel({ delayMs }), screener: clearScreener, approvalTtlMs: 3_600_000, onMessage: hub.publish });
   const dispatcher = new ReviewDispatcher(service, options);
-  const { app, endStreams } = createApp({ service, dispatcher, hub, screener: clearScreener, insights: new Insights(db), logger: pino({ level: "silent" }), info: { modelMode, tracing: false }, mockDelayMs: 0 });
+  const { app, endStreams } = createApp({ service, dispatcher, hub, screener: clearScreener, insights: new Insights(db), logger: pino({ level: "silent" }), info: { modelMode }, mockDelayMs: 0 });
   const server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
   cleanUp.push(async () => {
@@ -181,7 +181,6 @@ describe("requests", () => {
 
     expect(await (await post("/screening/check", { name: "Any Name" })).json()).toEqual({ status: "clear" });
     expect((await post("/screening/check", { name: "" })).status).toBe(400);
-    expect(await get("/tracing")).toEqual({ url: null });
   });
 
   it("answers bad input with a clear status", async () => {

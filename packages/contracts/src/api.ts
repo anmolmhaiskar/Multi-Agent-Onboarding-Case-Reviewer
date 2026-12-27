@@ -68,8 +68,6 @@ export type StreamMessage = Exclude<ReviewMessage, { kind: "status" }> | { kind:
 
 export interface AppInfo {
   modelMode: "mock" | "openai";
-  /** True when traces are sent to LangSmith. */
-  tracing: boolean;
 }
 
 export interface StepStats {
@@ -104,10 +102,6 @@ export type NameCheck = { status: "clear" } | { status: "match"; name: string; s
 export interface RuleBook {
   approval: { rule: PolicyRule; title: string; text: string; /** Number of reviews in which it asked for a person. */ used: number }[];
   checks: { group: "Documents" | "Identity" | "Risk"; title: string; text: string }[];
-}
-
-export interface TraceLink {
-  url: string | null;
 }
 
 export interface ApiError {

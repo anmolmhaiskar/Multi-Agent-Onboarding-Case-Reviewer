@@ -13,7 +13,6 @@ export interface Tracing {
 }
 
 const FLUSH_MS = 3_000;
-const LINK_MS = 5_000;
 let active: Tracing | null = null;
 
 export function startTracing(settings: { apiKey: string; project: string; endpoint?: string | undefined } | null): Tracing | null {
@@ -27,18 +26,10 @@ export function startTracing(settings: { apiKey: string; project: string; endpoi
 /** Sends what is still waiting. LangSmith being slow or down must never hold up the application. */
 export async function flushTraces(): Promise<void> {
   if (!active) return;
-  await within(FLUSH_MS, active.client.flush());
-}
-
-/** `null` when the work fails or takes too long. The LangSmith client can keep trying for half a minute. */
-async function within<T>(ms: number, work: Promise<T>): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); });
-  try {
-    return await Promise.race([work.catch(() => null), limit]);
-  } finally {
-    clearTimeout(timer);
-  }
+  const limit = new Promise<void>((resolve) => { timer = setTimeout(resolve, FLUSH_MS); });
+  await Promise.race([active.client.flush().catch(() => {}), limit]);
+  clearTimeout(timer);
 }
 
 export interface TraceSpec {
@@ -47,7 +38,7 @@ export interface TraceSpec {
   inputs: Record<string, unknown>;
   metadata?: Record<string, unknown>;
   tags?: string[];
-  /** Gives the trace a known id, so it can be opened later. */
+  /** Gives the trace a known id, so an engineer can find the trace of a review. */
   id?: string;
 }
 
@@ -92,15 +83,6 @@ export function reportError(name: string, error: unknown, metadata: Record<strin
   const reason = new Error((error instanceof Error ? error.message : String(error)).split("\n")[0]?.slice(0, 300));
   reason.name = error instanceof Error ? error.name : "Error";
   void traced({ name, inputs: metadata, metadata, tags: ["application-error"] }, () => Promise.reject(reason)).catch(() => {});
-}
-
-/** The page of one trace, or of the whole project. `null` while LangSmith does not know it yet. */
-export async function traceUrl(traceId?: string): Promise<string | null> {
-  if (!active) return null;
-  const { client, project } = active;
-  if (!traceId) return within(LINK_MS, client.getProjectUrl({ projectName: project }));
-  return within(LINK_MS, client.readProject({ projectName: project })
-    .then(({ id }) => client.runs.getURL(traceId, { project_id: id, trace_id: traceId })).then(({ url }) => url ?? null));
 }
 
 const asRecord = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? { ...value } : { result: value });
