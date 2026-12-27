@@ -57,8 +57,8 @@ const MODES: { value: AutonomyMode; title: string; text: string }[] = [
   { value: "human_approval_required", title: "Always ask a person", text: "Every case waits for a person, even a clean one." },
 ];
 const FAILING: { agent: AgentName; label: string }[] = [
-  { agent: "document", label: "Document Agent" }, { agent: "identity", label: "Identity Agent" }, { agent: "risk", label: "Risk Agent" },
-  { agent: "supervisor", label: "Supervisor" }, { agent: "recommendation", label: "Recommendation Agent" },
+  { agent: "document", label: "Document check" }, { agent: "identity", label: "Identity check" }, { agent: "risk", label: "Risk check" },
+  { agent: "supervisor", label: "Review plan" }, { agent: "recommendation", label: "AI recommendation" },
 ];
 
 function StartReview({ caseId, again }: { caseId: string; again: boolean }) {

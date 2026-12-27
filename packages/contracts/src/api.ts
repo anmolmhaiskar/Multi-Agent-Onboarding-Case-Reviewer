@@ -51,6 +51,8 @@ export interface ReviewDetail {
   steps: StepRecord[];
   events: SavedEvent[];
   decision: (HumanDecision & { decidedAt: string }) | null;
+  /** Ids of the documents whose original file can be opened. */
+  originals: readonly string[];
 }
 
 /** Sent inside the application whenever something about a review was saved. */

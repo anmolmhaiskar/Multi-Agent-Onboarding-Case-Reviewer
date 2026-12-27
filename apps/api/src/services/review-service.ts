@@ -10,6 +10,7 @@ import type { Database } from "../db/client.ts";
 import { actions, approvalDecisions, cases, reviewEvents, reviews, reviewSteps } from "../db/schema.ts";
 import type { ReviewLog } from "../events/review-log.ts";
 import type { ModelClient } from "../llm/model-client.ts";
+import { originalsOf } from "../original-documents.ts";
 import type { NameScreener } from "../screening/name-screener.ts";
 import type { AuthorisedOutcome } from "../orchestration/policy/decision.ts";
 import { ACTIVE_STATUSES, assertTransition } from "../orchestration/policy/lifecycle.ts";
@@ -172,6 +173,7 @@ export class ReviewService {
     const { id, caseId, caseSnapshot, mode, status, recommendation, policyOutcome, outcome, approvalExpiresAt, createdAt } = review;
     return {
       id, caseId, caseSnapshot, mode, status, recommendation, policyOutcome, outcome, steps,
+      originals: originalsOf(caseId),
       approvalExpiresAt: approvalExpiresAt?.toISOString() ?? null,
       createdAt: createdAt.toISOString(),
       events: events.map((e) => ({ ...e, at: e.at.toISOString() })),

@@ -145,6 +145,17 @@ describe("requests", () => {
     expect([invalid.status, await invalid.json()]).toMatchObject([400, { error: { details: [expect.stringContaining("synthetic")], requestId: expect.any(String) } }]);
   });
 
+  it("serves the original documents of a sample case and nothing else", async () => {
+    const { base, start } = await startApi();
+    const { body } = await start("documents");
+    expect(await (await fetch(`${base}/reviews/${body.reviewId}`)).json()).toMatchObject({ originals: ["DOC-1", "DOC-2"] });
+    const file = await fetch(`${base}/cases/documents/documents/DOC-2`);
+    expect([file.status, file.headers.get("content-type")]).toEqual([200, "image/svg+xml"]);
+    expect(await file.text()).toContain("212 Harbour Road");
+    for (const path of ["documents/documents/DOC-9", "nope/documents/DOC-1", "clean/documents/..%2Fclean%2FDOC-1", "..%2Fdocuments%2Fclean/documents/DOC-1"])
+      expect((await fetch(`${base}/cases/${path}`)).status).toBe(404);
+  });
+
   it("answers bad input with a clear status", async () => {
     const { base, post, start } = await startApi({ modelMode: "openai" as never });
     expect((await post("/cases", "{oops")).status).toBe(400);

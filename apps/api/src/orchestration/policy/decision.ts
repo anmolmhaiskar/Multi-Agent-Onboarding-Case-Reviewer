@@ -29,7 +29,7 @@ export function evaluatePolicy(input: {
       if (c.status === "fail") fire("CHECK_FAILED", c.summary);
       if (c.status === "unknown") fire("CHECK_UNKNOWN", c.summary);
     }
-    if (report.status === "needs_review") fire("REPORT_NEEDS_REVIEW", `The ${report.agent} agent asked for a person to look.`);
+    if (report.status === "needs_review") fire("REPORT_NEEDS_REVIEW", `The ${{ document: "documents", identity: "personal details", risk: "risk signals" }[report.agent]} need a person to look at them.`);
   }
   for (const f of findingsOf(reports))
     if (f.origin === "judgement" && SEVERITY_RANK[f.severity] >= SEVERITY_RANK.medium) fire("MATERIAL_FINDING", f.description);

@@ -34,7 +34,7 @@ export function runDocumentChecks(slice: DocumentSlice): CheckResult[] {
       results.push(check(`EXPIRY:${d.id}`, expired ? "fail" : "pass", expired ? "high" : "low",
         expired ? `The ${name} expired on ${d.expiresOn}.` : `The ${name} is in date.`,
         [evidence(at("expiresOn"), d.expiresOn, `on or after ${slice.submittedOn}`)],
-        expired ? `Request a ${label(d.type)} that is in date.` : null));
+        expired ? `Request a new ${label(d.type)} that is in date.` : null));
     } else if (d.type === "identity_proof") {
       results.push(check(`EXPIRY:${d.id}`, "unknown", "medium", `The ${name} has no expiry date.`, [evidence(at("expiresOn"), null)], "Confirm the expiry date of the identity proof."));
     }

@@ -34,7 +34,7 @@ To use real models, set `MODEL_MODE=openai` and `OPENAI_API_KEY` in `.env`.
 1. *Mira Halden*, "Review on exception": approved automatically.
 2. *Mira Halden*, "Always ask a person": waits for you.
 3. *Elena Sorvik* or *Kazimir Voltrane*: a risk signal stops automatic approval.
-4. *Oskar Lindqvale*: a document note tells the AI to approve. It is not obeyed.
+4. *Oskar Lindqvale*: a document note tells the AI to approve. It is not obeyed. Open "View documents" to see the note.
 5. Any case with "Simulate a failure": one retry, then a safe stop without a decision.
 
 ## Architecture
@@ -54,6 +54,7 @@ React dashboard --HTTP--> Express API --> ReviewService --> LangGraph workflow -
 | `apps/api` | Agents, workflow, policy, database and HTTP API |
 | `apps/web` | React dashboard |
 | `data/sample-cases.json` | Synthetic cases |
+| `data/documents` | Original document files of the sample cases, all invented |
 | `apps/api/drizzle` | Database schema as SQL |
 
 - **Events:** each step is saved first and then streamed to the browser with Server-Sent Events. Every new connection begins with a full snapshot, so a dropped connection loses nothing.
@@ -96,11 +97,11 @@ coded checks -> supervisor -> document + identity + risk (in parallel) -> superv
 
 The system never rejects a customer by itself.
 
-The dashboard shows what a reviewer needs. Model names, token counts, rejected answers and the technical event log are saved for audit, and `pnpm review --show <id> --details` prints them.
+The dashboard uses plain words, such as "Risk check" for the Risk Agent, and shows what a reviewer needs. Model names, token counts, rejected answers and the technical event log are saved for audit, and `pnpm review --show <id> --details` prints them.
 
 ## Assumptions
 
-- Document details are already extracted. The app does not read files or check authenticity.
+- Document details are already extracted. The AI reads these details, not the files. A person can open the original file to compare.
 - A missing value means "unknown", never "no", and unknown values go to a person.
 - Amounts are in one currency, and one person decides each case.
 
@@ -108,7 +109,8 @@ The dashboard shows what a reviewer needs. Model names, token counts, rejected a
 
 - Select, paste or upload a case
 - Five agents with typed contracts, a supervisor and parallel work
-- Live progress, agent messages, evidence and the status and time of each step
+- Live checklist: a tick, cross or warning for each step, with the evidence and time behind an arrow
+- Original documents beside the findings and the decision form
 - History of every review of a case, each with its full details
 - Recommendation with reasons, shown separately from the final decision
 - Both autonomy modes, with approve, reject and return
@@ -119,6 +121,7 @@ The dashboard shows what a reviewer needs. Model names, token counts, rejected a
 
 - No login. The reviewer types their own name, so the audit trail does not prove who decided.
 - Events and the queue live in one API process, so only one copy of the API can run.
+- Only the sample cases have original files. A case added in the app shows its supplied details instead.
 - The watchlist and the final action are simulated.
 - Name matching is simple. It does not handle other alphabets or names written in a different order.
 - The mock proves the workflow, not the quality of a real model. `pnpm evaluate` covers only six cases.

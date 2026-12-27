@@ -8,6 +8,7 @@ import type { Logger } from "pino";
 import { z } from "zod";
 import type { ReviewHub } from "../events/review-hub.ts";
 import { failingMock } from "../llm/mock-model.ts";
+import { ORIGINALS_DIR, originalFile } from "../original-documents.ts";
 import { DecisionError } from "../orchestration/review-runner.ts";
 import type { ReviewDispatcher } from "../services/review-dispatcher.ts";
 import { NotFoundError, type ReviewService } from "../services/review-service.ts";
@@ -51,6 +52,11 @@ export function createApp({ service, dispatcher, hub, logger, info, mockDelayMs,
   app.get("/api/cases", async (_req, res) => void res.json(await service.listCases()));
   app.post("/api/cases", async (req, res) => void res.status(201).json(await service.addCase(OnboardingCaseSchema.parse(req.body))));
   app.get("/api/cases/:caseId/reviews", async (req, res) => void res.json(await service.caseReviews(req.params.caseId)));
+  app.get("/api/cases/:caseId/documents/:documentId", (req, res) => {
+    const file = originalFile(req.params.caseId, req.params.documentId);
+    if (!file) throw new NotFoundError("There is no original file for this document.");
+    res.sendFile(file, { root: ORIGINALS_DIR, headers: { "cache-control": "private, max-age=3600" } });
+  });
 
   app.post("/api/reviews", async (req, res) => {
     const { caseId, mode, simulateFailure } = StartReviewSchema.parse(req.body);

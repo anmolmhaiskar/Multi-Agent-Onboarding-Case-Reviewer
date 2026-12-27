@@ -66,15 +66,12 @@ export function Loading({ label }: { label: string }) {
 const PATHS = {
   check: "M5 12.5l4.5 4.5L19 7.5",
   cross: "M7 7l10 10M17 7L7 17",
-  arrow: "M5 12h14M13 6l6 6-6 6",
+  alert: "M12 6v7.500M12 17.500v.1",
+  dash: "M7 12h10",
+  chevron: "M6 9.500l6 6 6-6",
   back: "M19 12H5M11 6l-6 6 6 6",
-  supervisor: "M12 4v5M12 9H6v5M12 9h6v5M12 9v5M4 14h4v5H4zM10 14h4v5h-4zM16 14h4v5h-4z",
-  document: "M7 3.5h7l4 4v13H7zM14 3.5v4h4M10 12.5h5M10 16h5",
-  identity: "M12 12a3.8 3.8 0 100-7.6 3.8 3.8 0 000 7.6zM4.8 20c.6-3.6 3.5-5.6 7.2-5.6s6.6 2 7.2 5.6",
-  risk: "M12 4l9 16H3zM12 10v4.5M12 17.2v.1",
-  recommendation: "M9 18h6M10 21h4M12 3a6 6 0 00-3.6 10.8c.7.6 1.1 1.2 1.1 2.2h5c0-1 .4-1.6 1.1-2.2A6 6 0 0012 3z",
-  code: "M8.5 8L4.5 12l4 4M15.5 8l4 4-4 4",
-  policy: "M12 3.5l7.5 3v5c0 4.6-3 7.8-7.5 9-4.500-1.200-7.500-4.400-7.500-9v-5zM9 12l2.200 2.200L15.200 10",
+  document: "M7 3.500h7l4 4v13H7zM14 3.500v4h4M10 12.500h5M10 16h5",
+  plus: "M12 6v12M6 12h12",
 } as const;
 export type IconName = keyof typeof PATHS;
 

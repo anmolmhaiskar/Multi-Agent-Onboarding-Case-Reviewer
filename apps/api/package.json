@@ -10,6 +10,7 @@
     "review": "node src/cli/review.ts",
     "evaluate": "node src/cli/evaluate.ts",
     "test:db": "vitest run db.test",
+    "sample-documents": "node src/cli/sample-documents.ts",
     "db:generate": "drizzle-kit generate",
     "db:setup": "node src/db/setup.ts"
   },

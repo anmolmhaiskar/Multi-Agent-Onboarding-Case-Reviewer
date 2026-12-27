@@ -5,8 +5,13 @@ import { compareText } from "../src/agents/check-helpers.ts";
 import { runDocumentChecks } from "../src/agents/document/checks.ts";
 import { runIdentityChecks } from "../src/agents/identity/checks.ts";
 import { atLeastCodedRisk, runRiskChecks } from "../src/agents/risk/checks.ts";
+import { originalsOf } from "../src/original-documents.ts";
 import { loadSampleCases } from "../src/sample-cases.ts";
 import { sample } from "./helpers.ts";
+
+it("every sample document has an original file", () => {
+  for (const c of loadSampleCases()) expect(originalsOf(c.id)).toEqual(c.documents.map((d) => d.id));
+});
 
 const run = (c: OnboardingCase) => [...runDocumentChecks(documentSlice(c)), ...runIdentityChecks(identitySlice(c)), ...runRiskChecks(riskSlice(c))];
 const open = (checks: CheckResult[]) => checks.filter((c) => c.status !== "pass").map((c) => `${c.id}=${c.status}`);

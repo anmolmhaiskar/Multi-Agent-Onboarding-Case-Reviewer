@@ -315,6 +315,7 @@ We write each schema once with Zod and get two things from it: a check while the
 |---|---|
 | [review.ts](../apps/api/src/cli/review.ts) | The `pnpm review` command. Runs, lists, shows, decides and recovers reviews |
 | [render.ts](../apps/api/src/cli/render.ts) | Turns a saved review into readable text. `renderShort` is the normal view, and `renderDetails` is for `--details` |
+| [sample-documents.ts](../apps/api/src/cli/sample-documents.ts) | Draws the invented document files of the sample cases |
 | [evaluate.ts](../apps/api/src/cli/evaluate.ts) | The `pnpm evaluate` command. Runs all six cases and compares the results with the expected answers. It does not use the database |
 
 ### 5.3 Service: managing a review
@@ -452,6 +453,7 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | `GET /api/health`, `GET /api/info` | Is the server well? Is the AI simulated? |
 | `GET /api/cases`, `POST /api/cases` | List or add customers |
 | `GET /api/cases/:caseId/reviews` | Every review of one customer |
+| `GET /api/cases/:caseId/documents/:documentId` | The original file of a document |
 | `POST /api/reviews` | Start a review. Answers at once |
 | `GET /api/reviews/:id` | Everything about one review |
 | `GET /api/reviews/:id/stream` | The live stream |
@@ -484,9 +486,10 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | [review-page.tsx](../apps/web/src/features/reviews/review-page.tsx) | Puts the review screen together |
 | [use-review.ts](../apps/web/src/features/reviews/use-review.ts) | Loads a review and listens to the live stream |
 | [review-model.ts](../apps/web/src/features/reviews/review-model.ts) | Works out what to show from saved data. No React here, so it is easy to test |
-| [agent-pipeline.tsx](../apps/web/src/features/reviews/agent-pipeline.tsx), [step-detail.tsx](../apps/web/src/features/reviews/step-detail.tsx) | The list of steps, and the details of one step |
+| [review-checklist.tsx](../apps/web/src/features/reviews/review-checklist.tsx), [check-list.tsx](../apps/web/src/features/reviews/check-list.tsx) | The steps with a tick, cross or warning, and the single facts inside them |
+| [document-viewer.tsx](../apps/web/src/features/reviews/document-viewer.tsx) | Shows an original document on the left, beside its findings |
+| [plain-language.ts](../apps/web/src/features/reviews/plain-language.ts) | Turns technical names, ids and dates into simple words |
 | [outcome-card.tsx](../apps/web/src/features/reviews/outcome-card.tsx) | The AI's advice, the final decision and the form for a person |
-| [agent-messages.tsx](../apps/web/src/features/reviews/agent-messages.tsx) | The messages between agents |
 
 **Where is the state?** Data from the server is kept in one place, the TanStack Query cache. The live stream updates that same place. Only small things, such as the text you are typing, live inside a component.
 
@@ -497,6 +500,7 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | [review-log.ts](../apps/api/src/events/review-log.ts) | Describes how steps and events are saved. `MemoryLog` keeps them in memory for tests. The real one is inside `review-service.ts` |
 | [record-outcome.ts](../apps/api/src/actions/record-outcome.ts) | Describes the final action. It is only simulated, and it accepts only an authorised outcome |
 | [env.ts](../apps/api/src/config/env.ts) | Reads settings from `.env` and stops with a clear message if one is missing |
+| [original-documents.ts](../apps/api/src/original-documents.ts) | Knows which original files exist, so no other file can be requested |
 | [sample-cases.ts](../apps/api/src/sample-cases.ts) | Reads and validates the sample customers |
 | [sample-cases.json](../data/sample-cases.json) | The six invented customers |
 
@@ -515,6 +519,7 @@ LangGraph keeps its checkpoints in separate tables, in a schema called `langgrap
 | [dispatcher.test.ts](../apps/api/test/dispatcher.test.ts) | Only the allowed number of reviews run together |
 | [screening.test.ts](../apps/api/test/screening.test.ts) | Name matching works, and a broken worker never means "pass" |
 | [review-model.test.ts](../apps/web/test/review-model.test.ts) | The dashboard shows the right status for each step |
+| [outcome-card.test.tsx](../apps/web/test/outcome-card.test.tsx) | The decision form appears exactly when a person must decide |
 | [test-database.ts](../apps/api/test/test-database.ts) | Prepares a separate database for tests |
 | [helpers.ts](../apps/api/test/helpers.ts) | Shared setup for the other tests |
 
@@ -569,7 +574,7 @@ You can also work in the terminal. Try these, and look for the steps from sectio
 | Change a table | `db/schema.ts`, then run `pnpm --filter @onboarding/api db:generate` and `pnpm db:setup` |
 | Change the look of the dashboard | `apps/web/src/styles.css` and `components/ui.tsx` |
 | Add a request to the API | `http/app.ts`, `packages/contracts/src/api.ts` and `apps/web/src/lib/api.ts` |
-| Add a sample customer | `data/sample-cases.json`, and the expected results in `evaluate.ts` and `checks.test.ts` |
+| Add a sample customer | `data/sample-cases.json`, then run `pnpm --filter @onboarding/api sample-documents`, and the expected results in `evaluate.ts` and `checks.test.ts` |
 
 After any change, run `pnpm typecheck` and `pnpm test`. After changing a prompt, also run `pnpm evaluate`. If `.env` is set to OpenAI, that command uses your key and costs a little money.
 

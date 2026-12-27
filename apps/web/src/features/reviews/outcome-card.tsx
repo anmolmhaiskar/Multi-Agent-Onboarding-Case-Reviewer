@@ -5,33 +5,34 @@ import { ErrorNote, Pill, PrimaryButton, type Tone } from "../../components/ui.t
 import { api } from "../../lib/api.ts";
 import { formatMoment } from "../../lib/format.ts";
 import { reviewQuery } from "../../lib/queries.ts";
-import { commentNeeded, describeFinding, failureReason } from "./review-model.ts";
-import { Bullets } from "./step-detail.tsx";
+import { commentNeeded, describeFinding, failureReason, outputOf } from "./review-model.ts";
+import { Bullets } from "./check-list.tsx";
 
 const ADVICE: Record<"approve" | "reject" | "refer_for_manual_review", { tone: Tone; text: string }> = {
   approve: { tone: "good", text: "Approve" }, reject: { tone: "bad", text: "Reject" }, refer_for_manual_review: { tone: "warn", text: "Refer to a person" },
 };
 
-/** Keeps the AI's advice and the real decision visibly apart. */
-export function OutcomeCard({ review }: { review: ReviewDetail }) {
-  const { recommendation, policyOutcome, status } = review;
-  const reasons = [...new Set(policyOutcome?.firedRules.map((r) => r.reason))];
+/** Keeps the AI's advice and the real decision visibly apart. Next to an open document it is `compact`, so the decision stays close. */
+export function OutcomeCard({ review, compact }: { review: ReviewDetail; compact: boolean }) {
+  const recommendation = outputOf(review, "recommendation");
+  const findings = recommendation?.supportingFindingIds.map((id) => describeFinding(review, id)) ?? [];
+  const reasons = [...new Set(outputOf(review, "policy")?.firedRules.map((r) => r.reason))].filter((reason) => !findings.includes(reason));
   return (
     <div className="card overflow-hidden">
       {recommendation && (
         <section aria-labelledby="advice" className="border-b border-line p-5 sm:p-6">
           <div className="mb-2 flex flex-wrap items-center gap-3"><h2 id="advice" className="text-lg font-bold">AI recommendation</h2><Pill tone={ADVICE[recommendation.decision].tone}>{ADVICE[recommendation.decision].text}</Pill></div>
           <p>{recommendation.rationale}</p>
-          <div className="mt-4 grid gap-5 sm:grid-cols-2">
-            {recommendation.supportingFindingIds.length > 0 && <div><h3 className="mb-1.5 font-bold">Findings behind it</h3><Bullets items={recommendation.supportingFindingIds.map((id) => describeFinding(review, id))} /></div>}
+          {!compact && <div className="mt-4 grid gap-5 empty:hidden sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+            {findings.length > 0 && <div><h3 className="mb-1.5 font-bold">Findings behind it</h3><Bullets items={findings} /></div>}
             {reasons.length > 0 && <div><h3 className="mb-1.5 font-bold">Why a person decides</h3><Bullets items={reasons} /></div>}
             {recommendation.nextSteps.length > 0 && <div><h3 className="mb-1.5 font-bold">Suggested next steps</h3><Bullets items={recommendation.nextSteps} /></div>}
-          </div>
+          </div>}
         </section>
       )}
       <section aria-labelledby="final" className="bg-linear-to-r from-[#eefaf6] to-[#f3effd] p-5 sm:p-6">
         <h2 id="final" className="mb-2 text-lg font-bold">Final decision</h2>
-        {status === "awaiting_approval" ? <DecisionForm review={review} /> : <FinalResult review={review} />}
+        {review.status === "awaiting_approval" ? <DecisionForm review={review} /> : <FinalResult review={review} />}
       </section>
     </div>
   );
@@ -89,7 +90,7 @@ function DecisionForm({ review }: { review: ReviewDetail }) {
           ))}
         </div>
       </fieldset>
-      <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_14rem]">
+      <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_12rem] lg:grid-cols-1">
         <label><span className="mb-1 block text-sm font-semibold">Comment {needed ? "(required, because this differs from the AI or returns the case)" : "(optional)"}</span><textarea rows={2} maxLength={1000} required={needed} value={comment} onChange={(e) => setComment(e.target.value)} className="field" /></label>
         <label><span className="mb-1 block text-sm font-semibold">Your name</span><input required maxLength={100} autoComplete="name" value={reviewer} onChange={(e) => setReviewer(e.target.value)} className="field" /></label>
       </div>
